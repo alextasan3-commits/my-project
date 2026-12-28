@@ -1,10 +1,14 @@
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import path from "node:path";
 import { eq } from "drizzle-orm";
-import { createDatabaseClient, schema, type AppDatabase } from "@/db";
-import type Database from "better-sqlite3";
+import { PGlite } from "@electric-sql/pglite";
+import { drizzle } from "drizzle-orm/pglite";
+import {
+  initializeSchema,
+  resolveSslOption,
+  schema,
+  type AppDatabase,
+} from "@/db";
 import {
   anonymizeCustomerData,
   AppError,
@@ -35,37 +39,31 @@ import {
 import { WORK_ORDER_STATUSES } from "@/lib/constants";
 import { hashToken } from "@/lib/crypto";
 
-const TEST_DB_DIR = path.resolve(process.cwd(), "test-data");
-const TEST_DB_PATH = path.join(TEST_DB_DIR, "phase1-integration.db");
-
-describe("Kavanio Fase 1 — Pruebas reales sobre SQLite", () => {
+describe("Kavanio Fase 1 — Pruebas reales sobre PostgreSQL (PGlite)", () => {
+  let pgClient: PGlite;
   let db: AppDatabase;
-  let sqlite: Database.Database;
 
-  let workshopA: ReturnType<typeof registerWorkshop>;
-  let workshopB: ReturnType<typeof registerWorkshop>;
+  let workshopA: Awaited<ReturnType<typeof registerWorkshop>>;
+  let workshopB: Awaited<ReturnType<typeof registerWorkshop>>;
 
-  before(() => {
-    fs.rmSync(TEST_DB_DIR, { recursive: true, force: true });
-    const client = createDatabaseClient(TEST_DB_PATH);
-    db = client.db;
-    sqlite = client.sqlite;
+  before(async () => {
+    pgClient = new PGlite();
+    await initializeSchema(pgClient);
+    // PGlite y node-postgres comparten la interfaz PgDatabase en tiempo de ejecución.
+    db = drizzle(pgClient, { schema }) as unknown as AppDatabase;
   });
 
-  after(() => {
-    sqlite.close();
-    fs.rmSync(TEST_DB_DIR, { recursive: true, force: true });
+  after(async () => {
+    await pgClient.close();
   });
 
-  it("1. El esquema contiene exactamente las 11 tablas aprobadas", () => {
-    const tables = sqlite
-      .prepare(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
-      )
-      .all() as Array<{ name: string }>;
+  it("1. El esquema PostgreSQL contiene exactamente las 11 tablas aprobadas", async () => {
+    const result = await pgClient.query<{ tablename: string }>(
+      "SELECT tablename FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename"
+    );
 
     assert.deepEqual(
-      tables.map((t) => t.name),
+      result.rows.map((r) => r.tablename),
       [
         "appointments",
         "customers",
@@ -80,10 +78,36 @@ describe("Kavanio Fase 1 — Pruebas reales sobre SQLite", () => {
         "workshops",
       ]
     );
+
+    // Verificar idempotencia: volver a ejecutar initializeSchema no falla
+    await initializeSchema(pgClient);
   });
 
-  it("2. Registro, login, sesiones seguras con hash y cierre de sesión", async () => {
-    workshopA = registerWorkshop(db, {
+  it("2. Detección automática de SSL para Render interno y externo", () => {
+    assert.equal(
+      resolveSslOption("postgresql://kavanio:pass@dpg-abc123-a/kavanio"),
+      false
+    );
+    assert.equal(
+      resolveSslOption("postgresql://kavanio:pass@localhost:5432/kavanio"),
+      false
+    );
+    assert.deepEqual(
+      resolveSslOption(
+        "postgresql://kavanio:pass@dpg-abc123-a.frankfurt-postgres.render.com/kavanio"
+      ),
+      { rejectUnauthorized: false }
+    );
+    assert.deepEqual(
+      resolveSslOption(
+        "postgresql://kavanio:pass@dpg-abc123-a/kavanio?sslmode=require"
+      ),
+      { rejectUnauthorized: false }
+    );
+  });
+
+  it("3. Registro, login, sesiones seguras con hash y cierre de sesión", async () => {
+    workshopA = await registerWorkshop(db, {
       workshopName: "Taller Alfa",
       ownerName: "Ana Alfa",
       email: "alfa@example.test",
@@ -91,7 +115,7 @@ describe("Kavanio Fase 1 — Pruebas reales sobre SQLite", () => {
       phone: "611111111",
     });
 
-    workshopB = registerWorkshop(db, {
+    workshopB = await registerWorkshop(db, {
       workshopName: "Taller Beta",
       ownerName: "Bruno Beta",
       email: "beta@example.test",
@@ -102,7 +126,7 @@ describe("Kavanio Fase 1 — Pruebas reales sobre SQLite", () => {
     assert.notEqual(workshopA.workshopId, workshopB.workshopId);
 
     // Email duplicado rechazado
-    assert.throws(
+    await assert.rejects(
       () =>
         registerWorkshop(db, {
           workshopName: "Otro",
@@ -114,45 +138,45 @@ describe("Kavanio Fase 1 — Pruebas reales sobre SQLite", () => {
     );
 
     // Contraseña errónea rechazada
-    assert.throws(
+    await assert.rejects(
       () => authenticateUser(db, "alfa@example.test", "Incorrecta"),
       (err: unknown) => err instanceof AppError && err.status === 401
     );
 
     // Login correcto + contraseña nunca guardada en texto plano
-    const userA = authenticateUser(
+    const userA = await authenticateUser(
       db,
       "alfa@example.test",
       "PasswordAlfa2026!"
     );
-    const dbUserA = db
+    const [dbUserA] = await db
       .select()
       .from(schema.users)
       .where(eq(schema.users.id, userA.id))
-      .get()!;
+      .limit(1);
     assert.ok(dbUserA.passwordHash.startsWith("scrypt$"));
     assert.ok(!dbUserA.passwordHash.includes("PasswordAlfa2026!"));
 
     // Sesión en servidor guarda hash SHA-256, nunca token plano
     const { rawToken } = await createSessionRecord(db, userA.id);
-    const dbSession = db
+    const [dbSession] = await db
       .select()
       .from(schema.sessions)
       .where(eq(schema.sessions.tokenHash, hashToken(rawToken)))
-      .get();
+      .limit(1);
     assert.ok(dbSession);
     assert.notEqual(dbSession.tokenHash, rawToken);
 
-    const resolved = resolveSessionByRawToken(db, rawToken);
+    const resolved = await resolveSessionByRawToken(db, rawToken);
     assert.equal(resolved?.workshopId, workshopA.workshopId);
 
     // Logout revoca la sesión en servidor
-    deleteSessionByRawToken(db, rawToken);
-    assert.equal(resolveSessionByRawToken(db, rawToken), null);
+    await deleteSessionByRawToken(db, rawToken);
+    assert.equal(await resolveSessionByRawToken(db, rawToken), null);
   });
 
-  it("3. Citas manuales, solicitudes públicas, aceptar, rechazar con motivo, reprogramar, cancelar y pasar a taller", () => {
-    const manual = createAppointment(db, workshopA.workshopId, {
+  it("4. Citas manuales, solicitudes públicas, aceptar, rechazar con motivo, reprogramar, cancelar y pasar a taller", async () => {
+    const manual = await createAppointment(db, workshopA.workshopId, {
       customerName: "María López",
       customerPhone: "600100200",
       licensePlate: "1234ABC",
@@ -163,7 +187,7 @@ describe("Kavanio Fase 1 — Pruebas reales sobre SQLite", () => {
     });
     assert.equal(manual.status, "accepted");
 
-    const pubAccept = createAppointment(db, workshopA.workshopId, {
+    const pubAccept = await createAppointment(db, workshopA.workshopId, {
       customerName: "Pedro Gómez",
       customerPhone: "600100201",
       licensePlate: "2345BCD",
@@ -175,7 +199,7 @@ describe("Kavanio Fase 1 — Pruebas reales sobre SQLite", () => {
     });
     assert.equal(pubAccept.status, "pending");
 
-    const pubReject = createAppointment(db, workshopA.workshopId, {
+    const pubReject = await createAppointment(db, workshopA.workshopId, {
       customerName: "Luis Sánchez",
       customerPhone: "600100202",
       licensePlate: "3456CDE",
@@ -186,8 +210,7 @@ describe("Kavanio Fase 1 — Pruebas reales sobre SQLite", () => {
       privacyAccepted: true,
     });
 
-    // Aceptar
-    const accepted = performAppointmentAction(
+    const accepted = await performAppointmentAction(
       db,
       workshopA.workshopId,
       pubAccept.appointmentId,
@@ -195,8 +218,7 @@ describe("Kavanio Fase 1 — Pruebas reales sobre SQLite", () => {
     );
     assert.equal(accepted.status, "accepted");
 
-    // Reprogramar
-    const rescheduled = performAppointmentAction(
+    const rescheduled = await performAppointmentAction(
       db,
       workshopA.workshopId,
       pubAccept.appointmentId,
@@ -204,8 +226,7 @@ describe("Kavanio Fase 1 — Pruebas reales sobre SQLite", () => {
     );
     assert.equal(rescheduled.scheduledFor, "2027-01-13T16:30");
 
-    // Rechazar con motivo
-    const rejected = performAppointmentAction(
+    const rejected = await performAppointmentAction(
       db,
       workshopA.workshopId,
       pubReject.appointmentId,
@@ -214,8 +235,7 @@ describe("Kavanio Fase 1 — Pruebas reales sobre SQLite", () => {
     assert.equal(rejected.status, "rejected");
     assert.equal(rejected.rejectionReason, "Agenda completa ese día");
 
-    // Cancelar cita manual
-    const cancelled = performAppointmentAction(
+    const cancelled = await performAppointmentAction(
       db,
       workshopA.workshopId,
       manual.appointmentId,
@@ -223,8 +243,7 @@ describe("Kavanio Fase 1 — Pruebas reales sobre SQLite", () => {
     );
     assert.equal(cancelled.status, "cancelled");
 
-    // Pasar cita aceptada a orden de trabajo en taller
-    const converted = performAppointmentAction(
+    const converted = await performAppointmentAction(
       db,
       workshopA.workshopId,
       pubAccept.appointmentId,
@@ -235,13 +254,23 @@ describe("Kavanio Fase 1 — Pruebas reales sobre SQLite", () => {
     assert.ok(converted.trackingToken);
   });
 
-  it("4. Alta rápida de coche habitual y cambio por los 7 estados exactos", () => {
-    const hits = searchVehiclesAndCustomers(db, workshopA.workshopId, "1234abc");
+  it("5. Alta rápida de coche habitual (búsqueda insensible a mayúsculas) y cambio por los 7 estados exactos", async () => {
+    const hits = await searchVehiclesAndCustomers(
+      db,
+      workshopA.workshopId,
+      "1234abc"
+    );
     assert.equal(hits.length, 1);
     assert.equal(hits[0].customerName, "María López");
 
-    // Reutilizamos matrícula existente sin duplicar vehículos
-    const car = createWorkOrder(db, workshopA.workshopId, {
+    const hitsByName = await searchVehiclesAndCustomers(
+      db,
+      workshopA.workshopId,
+      "maría"
+    );
+    assert.equal(hitsByName.length, 1);
+
+    const car = await createWorkOrder(db, workshopA.workshopId, {
       customerName: hits[0].customerName,
       customerPhone: hits[0].customerPhone,
       licensePlate: hits[0].licensePlate,
@@ -250,70 +279,70 @@ describe("Kavanio Fase 1 — Pruebas reales sobre SQLite", () => {
       createTrackingLink: true,
     });
 
-    const vehicleCount = db
+    const allVehicles = await db
       .select()
       .from(schema.vehicles)
-      .where(eq(schema.vehicles.workshopId, workshopA.workshopId))
-      .all()
-      .filter((v) => v.licensePlate === "1234ABC");
+      .where(eq(schema.vehicles.workshopId, workshopA.workshopId));
+    const vehicleCount = allVehicles.filter(
+      (v) => v.licensePlate === "1234ABC"
+    );
     assert.equal(vehicleCount.length, 1);
 
-    // Recorrer los 7 estados exactos
     for (const st of WORK_ORDER_STATUSES) {
-      updateWorkOrderStatus(db, workshopA.workshopId, car.workOrderId, {
+      await updateWorkOrderStatus(db, workshopA.workshopId, car.workOrderId, {
         status: st,
         publicNote: `Nota estado ${st}`,
       });
     }
 
-    const detail = getWorkOrderDetail(db, workshopA.workshopId, car.workOrderId);
+    const detail = await getWorkOrderDetail(
+      db,
+      workshopA.workshopId,
+      car.workOrderId
+    );
     assert.equal(detail.status, "ready_for_pickup");
     assert.equal(detail.publicNote, "Nota estado ready_for_pickup");
     assert.ok(detail.events.length >= WORK_ORDER_STATUSES.length);
   });
 
-  it("5. Aislamiento estricto: Taller B NO puede ver ni modificar datos del Taller A", () => {
-    const aOrders = listWorkOrders(db, workshopA.workshopId);
-    const aAppts = listAppointments(db, workshopA.workshopId);
-    const aCustomers = listCustomers(db, workshopA.workshopId);
+  it("6. Aislamiento estricto: Taller B NO puede ver ni modificar datos del Taller A", async () => {
+    const aOrders = await listWorkOrders(db, workshopA.workshopId);
+    const aAppts = await listAppointments(db, workshopA.workshopId);
+    const aCustomers = await listCustomers(db, workshopA.workshopId);
     assert.ok(aOrders.length >= 1);
     assert.ok(aAppts.length >= 1);
     assert.ok(aCustomers.length >= 1);
 
-    // Taller B ve sus listas vacías
-    assert.equal(listWorkOrders(db, workshopB.workshopId).length, 0);
-    assert.equal(listAppointments(db, workshopB.workshopId).length, 0);
-    assert.equal(listCustomers(db, workshopB.workshopId).length, 0);
+    assert.equal((await listWorkOrders(db, workshopB.workshopId)).length, 0);
+    assert.equal((await listAppointments(db, workshopB.workshopId)).length, 0);
+    assert.equal((await listCustomers(db, workshopB.workshopId)).length, 0);
 
     const targetOrderId = aOrders[0].id;
     const targetApptId = aAppts[0].id;
     const targetCustomerId = aCustomers[0].id;
-    const targetLinkId = getWorkOrderDetail(
-      db,
-      workshopA.workshopId,
-      targetOrderId
+    const targetLinkId = (
+      await getWorkOrderDetail(db, workshopA.workshopId, targetOrderId)
     ).links[0].id;
 
-    // Intentos cruzados deben devolver 404
-    assert.throws(
+    await assert.rejects(
       () => getWorkOrderDetail(db, workshopB.workshopId, targetOrderId),
       (err: unknown) => err instanceof AppError && err.status === 404
     );
-    assert.throws(
+    await assert.rejects(
       () =>
         updateWorkOrderStatus(db, workshopB.workshopId, targetOrderId, {
           status: "ready_for_pickup",
         }),
       (err: unknown) => err instanceof AppError && err.status === 404
     );
-    assert.throws(
+    await assert.rejects(
       () =>
         performAppointmentAction(db, workshopB.workshopId, targetApptId, {
           action: "cancel",
         }),
       (err: unknown) => err instanceof AppError && err.status === 404
     );
-    assert.throws(
+    await assert.rejects(
       () =>
         saveQuoteForWorkOrder(db, workshopB.workshopId, targetOrderId, {
           title: "Intrusión",
@@ -322,7 +351,7 @@ describe("Kavanio Fase 1 — Pruebas reales sobre SQLite", () => {
         }),
       (err: unknown) => err instanceof AppError && err.status === 404
     );
-    assert.throws(
+    await assert.rejects(
       () =>
         revokeTrackingLink(
           db,
@@ -332,13 +361,12 @@ describe("Kavanio Fase 1 — Pruebas reales sobre SQLite", () => {
         ),
       (err: unknown) => err instanceof AppError && err.status === 404
     );
-    assert.throws(
+    await assert.rejects(
       () => anonymizeCustomerData(db, workshopB.workshopId, targetCustomerId),
       (err: unknown) => err instanceof AppError && err.status === 404
     );
 
-    // La misma matrícula puede existir independientemente en ambos talleres
-    const carB = createWorkOrder(db, workshopB.workshopId, {
+    const carB = await createWorkOrder(db, workshopB.workshopId, {
       customerName: "Cliente Taller B",
       customerPhone: "699000111",
       licensePlate: "1234ABC",
@@ -346,11 +374,11 @@ describe("Kavanio Fase 1 — Pruebas reales sobre SQLite", () => {
       summary: "Alineación",
     });
     assert.ok(carB.workOrderId);
-    assert.equal(listWorkOrders(db, workshopB.workshopId).length, 1);
+    assert.equal((await listWorkOrders(db, workshopB.workshopId)).length, 1);
   });
 
-  it("6. Presupuesto calculado en servidor, borrador oculto, aprobar y rechazar con fecha y hora", () => {
-    const car = createWorkOrder(db, workshopA.workshopId, {
+  it("7. Presupuesto calculado en servidor, borrador oculto, aprobar y rechazar con fecha y hora", async () => {
+    const car = await createWorkOrder(db, workshopA.workshopId, {
       customerName: "Elena Torres",
       customerPhone: "655444333",
       licensePlate: "9876XYZ",
@@ -360,35 +388,46 @@ describe("Kavanio Fase 1 — Pruebas reales sobre SQLite", () => {
     });
     assert.ok(car.trackingToken);
 
-    // Borrador NO visible para el cliente
-    const draft = saveQuoteForWorkOrder(db, workshopA.workshopId, car.workOrderId, {
-      title: "Kit embrague",
-      items: [
-        { description: "Kit embrague completo", quantity: 1, unitPriceEuros: 320.5 },
-        { description: "Mano de obra", quantity: 4, unitPriceEuros: 55 },
-      ],
-      sendNow: false,
-    });
+    const draft = await saveQuoteForWorkOrder(
+      db,
+      workshopA.workshopId,
+      car.workOrderId,
+      {
+        title: "Kit embrague",
+        items: [
+          {
+            description: "Kit embrague completo",
+            quantity: 1,
+            unitPriceEuros: 320.5,
+          },
+          { description: "Mano de obra", quantity: 4, unitPriceEuros: 55 },
+        ],
+        sendNow: false,
+      }
+    );
     assert.equal(draft.totalCents, 32050 + 4 * 5500);
 
-    const viewBeforeSend = resolvePublicTracking(db, car.trackingToken!);
+    const viewBeforeSend = await resolvePublicTracking(db, car.trackingToken!);
     assert.equal(viewBeforeSend.state, "valid");
     if (viewBeforeSend.state === "valid") {
       assert.equal(viewBeforeSend.quotes.length, 0);
     }
 
-    // Enviar borrador
-    sendExistingQuote(db, workshopA.workshopId, car.workOrderId, draft.quoteId);
+    await sendExistingQuote(
+      db,
+      workshopA.workshopId,
+      car.workOrderId,
+      draft.quoteId
+    );
 
-    const viewAfterSend = resolvePublicTracking(db, car.trackingToken!);
+    const viewAfterSend = await resolvePublicTracking(db, car.trackingToken!);
     assert.equal(viewAfterSend.state, "valid");
     if (viewAfterSend.state === "valid") {
       assert.equal(viewAfterSend.quotes.length, 1);
       assert.equal(viewAfterSend.order.status, "awaiting_quote_approval");
     }
 
-    // Cliente APRUEBA presupuesto con nombre y fecha/hora registrada
-    const approved = respondToQuoteByToken(
+    const approved = await respondToQuoteByToken(
       db,
       car.trackingToken!,
       draft.quoteId,
@@ -402,8 +441,7 @@ describe("Kavanio Fase 1 — Pruebas reales sobre SQLite", () => {
     assert.equal(approved.respondedByName, "Elena Torres");
     assert.ok(approved.respondedAt > 0);
 
-    // No se permite responder dos veces al mismo presupuesto
-    assert.throws(
+    await assert.rejects(
       () =>
         respondToQuoteByToken(db, car.trackingToken!, draft.quoteId, {
           decision: "rejected",
@@ -412,18 +450,23 @@ describe("Kavanio Fase 1 — Pruebas reales sobre SQLite", () => {
       (err: unknown) => err instanceof AppError && err.status === 409
     );
 
-    // Segundo presupuesto: cliente RECHAZA con fecha/hora y motivo
-    const quote2 = saveQuoteForWorkOrder(
+    const quote2 = await saveQuoteForWorkOrder(
       db,
       workshopA.workshopId,
       car.workOrderId,
       {
         title: "Sustitución neumáticos",
-        items: [{ description: "Neumático 205/55 R16", quantity: 2, unitPriceEuros: 95 }],
+        items: [
+          {
+            description: "Neumático 205/55 R16",
+            quantity: 2,
+            unitPriceEuros: 95,
+          },
+        ],
         sendNow: true,
       }
     );
-    const rejected = respondToQuoteByToken(
+    const rejected = await respondToQuoteByToken(
       db,
       car.trackingToken!,
       quote2.quoteId,
@@ -436,15 +479,14 @@ describe("Kavanio Fase 1 — Pruebas reales sobre SQLite", () => {
     assert.equal(rejected.status, "rejected");
     assert.ok(rejected.respondedAt > 0);
 
-    // Aislamiento de la lista global de presupuestos por taller
-    const quotesA = listQuotesForWorkshop(db, workshopA.workshopId);
-    const quotesB = listQuotesForWorkshop(db, workshopB.workshopId);
+    const quotesA = await listQuotesForWorkshop(db, workshopA.workshopId);
+    const quotesB = await listQuotesForWorkshop(db, workshopB.workshopId);
     assert.equal(quotesA.length, 2);
     assert.equal(quotesB.length, 0);
   });
 
-  it("7. Enlaces de cliente: caducidad por defecto de 30 días, enlace válido, caducado y revocado", () => {
-    const car = createWorkOrder(db, workshopA.workshopId, {
+  it("8. Enlaces de cliente: caducidad por defecto de 30 días, válido, caducado y revocado", async () => {
+    const car = await createWorkOrder(db, workshopA.workshopId, {
       customerName: "Raúl Vega",
       customerPhone: "644222111",
       licensePlate: "5555KKK",
@@ -453,7 +495,7 @@ describe("Kavanio Fase 1 — Pruebas reales sobre SQLite", () => {
       createTrackingLink: false,
     });
 
-    const quote = saveQuoteForWorkOrder(
+    const quote = await saveQuoteForWorkOrder(
       db,
       workshopA.workshopId,
       car.workOrderId,
@@ -465,29 +507,33 @@ describe("Kavanio Fase 1 — Pruebas reales sobre SQLite", () => {
     );
 
     const beforeCreate = Date.now();
-    const link = createTrackingLink(db, workshopA.workshopId, car.workOrderId);
+    const link = await createTrackingLink(
+      db,
+      workshopA.workshopId,
+      car.workOrderId
+    );
     const diffDays = (link.expiresAt - beforeCreate) / (86400 * 1000);
     assert.ok(diffDays >= 29.9 && diffDays <= 30.1);
 
-    // En la BD solo existe el hash, nunca el token en texto plano
-    const dbLink = db
+    const [dbLink] = await db
       .select()
       .from(schema.trackingLinks)
       .where(eq(schema.trackingLinks.id, link.id))
-      .get()!;
+      .limit(1);
     assert.notEqual(dbLink.tokenHash, link.rawToken);
     assert.equal(dbLink.tokenHash, hashToken(link.rawToken));
 
-    // Enlace válido
-    assert.equal(resolvePublicTracking(db, link.rawToken).state, "valid");
+    assert.equal((await resolvePublicTracking(db, link.rawToken)).state, "valid");
 
-    // Simular caducidad modificando expiresAt al pasado
-    db.update(schema.trackingLinks)
+    await db
+      .update(schema.trackingLinks)
       .set({ expiresAt: Date.now() - 1000 })
-      .where(eq(schema.trackingLinks.id, link.id))
-      .run();
-    assert.equal(resolvePublicTracking(db, link.rawToken).state, "expired");
-    assert.throws(
+      .where(eq(schema.trackingLinks.id, link.id));
+    assert.equal(
+      (await resolvePublicTracking(db, link.rawToken)).state,
+      "expired"
+    );
+    await assert.rejects(
       () =>
         respondToQuoteByToken(db, link.rawToken, quote.quoteId, {
           decision: "approved",
@@ -499,14 +545,27 @@ describe("Kavanio Fase 1 — Pruebas reales sobre SQLite", () => {
         err.code === "LINK_EXPIRED"
     );
 
-    // Regenerar con revocación previa y probar revocación manual
-    const link2 = createTrackingLink(db, workshopA.workshopId, car.workOrderId, {
-      revokePrevious: true,
-    });
-    assert.equal(resolvePublicTracking(db, link2.rawToken).state, "valid");
-    revokeTrackingLink(db, workshopA.workshopId, car.workOrderId, link2.id);
-    assert.equal(resolvePublicTracking(db, link2.rawToken).state, "revoked");
-    assert.throws(
+    const link2 = await createTrackingLink(
+      db,
+      workshopA.workshopId,
+      car.workOrderId,
+      { revokePrevious: true }
+    );
+    assert.equal(
+      (await resolvePublicTracking(db, link2.rawToken)).state,
+      "valid"
+    );
+    await revokeTrackingLink(
+      db,
+      workshopA.workshopId,
+      car.workOrderId,
+      link2.id
+    );
+    assert.equal(
+      (await resolvePublicTracking(db, link2.rawToken)).state,
+      "revoked"
+    );
+    await assert.rejects(
       () =>
         respondToQuoteByToken(db, link2.rawToken, quote.quoteId, {
           decision: "approved",
@@ -519,8 +578,8 @@ describe("Kavanio Fase 1 — Pruebas reales sobre SQLite", () => {
     );
   });
 
-  it("8. RGPD: anonimización de datos personales y revocación automática de enlaces", () => {
-    const car = createWorkOrder(db, workshopA.workshopId, {
+  it("9. RGPD: anonimización de datos personales y revocación automática de enlaces", async () => {
+    const car = await createWorkOrder(db, workshopA.workshopId, {
       customerName: "Sofía RGPD",
       customerPhone: "677888999",
       customerEmail: "sofia@example.test",
@@ -529,30 +588,29 @@ describe("Kavanio Fase 1 — Pruebas reales sobre SQLite", () => {
       summary: "Revisión general",
       createTrackingLink: true,
     });
-    const detailBefore = getWorkOrderDetail(
+    const detailBefore = await getWorkOrderDetail(
       db,
       workshopA.workshopId,
       car.workOrderId
     );
     assert.equal(
-      resolvePublicTracking(db, car.trackingToken!).state,
+      (await resolvePublicTracking(db, car.trackingToken!)).state,
       "valid"
     );
 
-    const erased = anonymizeCustomerData(
+    const erased = await anonymizeCustomerData(
       db,
       workshopA.workshopId,
       detailBefore.customerId
     );
     assert.equal(erased.revokedLinksCount, 1);
 
-    // Enlace revocado automáticamente tras el borrado RGPD
     assert.equal(
-      resolvePublicTracking(db, car.trackingToken!).state,
+      (await resolvePublicTracking(db, car.trackingToken!)).state,
       "revoked"
     );
 
-    const detailAfter = getWorkOrderDetail(
+    const detailAfter = await getWorkOrderDetail(
       db,
       workshopA.workshopId,
       car.workOrderId
@@ -561,8 +619,7 @@ describe("Kavanio Fase 1 — Pruebas reales sobre SQLite", () => {
     assert.equal(detailAfter.customerPhone, "ELIMINADO");
     assert.equal(detailAfter.customerEmail, null);
 
-    // Segundo intento devuelve 409
-    assert.throws(
+    await assert.rejects(
       () =>
         anonymizeCustomerData(
           db,
@@ -573,20 +630,20 @@ describe("Kavanio Fase 1 — Pruebas reales sobre SQLite", () => {
     );
   });
 
-  it("9. Separación clara de datos DEMO", () => {
-    const demo = registerWorkshop(db, {
+  it("10. Separación clara de datos DEMO", async () => {
+    const demo = await registerWorkshop(db, {
       workshopName: "DEMO — Taller Piloto",
       ownerName: "DEMO",
       email: "demo-test@kavanio.invalid",
       password: "DemoPassword2026!",
       isDemo: true,
     });
-    const row = db
+    const [row] = await db
       .select()
       .from(schema.workshops)
       .where(eq(schema.workshops.id, demo.workshopId))
-      .get()!;
+      .limit(1);
     assert.equal(row.isDemo, 1);
-    assert.equal(listWorkOrders(db, demo.workshopId).length, 0);
+    assert.equal((await listWorkOrders(db, demo.workshopId)).length, 0);
   });
 });
