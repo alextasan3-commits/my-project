@@ -23,17 +23,13 @@ export async function PATCH(
       parsed
     );
 
-    if (
-      "trackingToken" in result &&
-      typeof result.trackingToken === "string" &&
-      result.trackingToken.length > 0
-    ) {
+    const trackingToken =
+      "trackingToken" in result ? (result.trackingToken as string | null) : null;
+    if (trackingToken) {
       const origin = getRequestOrigin(req);
       return NextResponse.json({
-        status: result.status,
-        workOrderId: result.workOrderId,
-        trackingToken: result.trackingToken,
-        trackingUrl: `${origin}/s/${result.trackingToken}`,
+        ...result,
+        trackingUrl: `${origin}/s/${trackingToken}`,
       });
     }
     return NextResponse.json(result);
