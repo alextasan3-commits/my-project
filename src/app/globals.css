@@ -1,0 +1,26 @@
+@import "tailwindcss";
+
+:root {
+  --kavanio-bg: #f6f8fa;
+  --kavanio-surface: #ffffff;
+  --kavanio-border: #e2e8f0;
+  --kavanio-ink: #0f172a;
+  --kavanio-muted: #475569;
+  --kavanio-brand: #0f4c81;
+  --kavanio-brand-hover: #0b3a63;
+}
+
+html,
+body {
+  background-color: var(--kavanio-bg);
+  color: var(--kavanio-ink);
+  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto,
+    "Helvetica Neue", Arial, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Matrícula estilo europeo */
+.plate-badge {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.06em;
+}

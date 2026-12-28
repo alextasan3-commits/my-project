@@ -1,0 +1,18 @@
+{
+  "name": "Kavanio — Gestión de Taller",
+  "short_name": "Kavanio",
+  "description": "Kavanio. Tu coche. Bajo control. Citas, estado paso a paso y presupuestos para talleres.",
+  "start_url": "/panel",
+  "display": "standalone",
+  "background_color": "#f6f8fa",
+  "theme_color": "#0f4c81",
+  "lang": "es-ES",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
