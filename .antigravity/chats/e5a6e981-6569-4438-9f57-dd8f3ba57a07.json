@@ -88,6 +88,18 @@
       "created_at": "2026-12-28T22:32:09.205Z",
       "sender": "macOS",
       "is_cancelled": false
+    },
+    {
+      "id": "b97153dc-0654-405c-aa01-ca649e0824ad",
+      "role": "user",
+      "content": "Antes de nada, actualiza esto en Kavanio:\n\nCuando el usuario entre en modo taller, tiene que cambiar absolutamente todo. Un taller no quiere saber qué otros talleres hay, no quiere buscar talleres y no tiene «Mi coche». Por tanto, en modo taller no deben aparecer los apartados de cliente.\n\nLa barra inferior también tiene que ser diferente en modo taller. Nada de Inicio de cliente, Buscar talleres ni Mi coche. La barra inferior del taller debe tener solo apartados propios del taller, por ejemplo: Coches, Citas, Presupuestos, Clientes y Ajustes. Al salir del modo taller, vuelve la navegación normal del cliente.\n\nAplica este cambio y pruébalo.\n\nAdemás, he abierto el enlace de vista previa que me diste y solo aparece una pantalla blanca con el mensaje «This project has to be built before it can be shown». No se ve Kavanio ni puedo registrar un taller ni probar nada desde el móvil.\n\nNecesito que me dejes una forma real de probarlo desde el móvil, sin usar ordenador ni comandos. Compila/publica la vista previa correctamente o dime el paso exacto dentro de la app de Antigravity para abrirla funcionando.\n\nLa prueba tiene que permitirme, desde el móvil:\n1. Registrar un taller.\n2. Entrar en modo taller y comprobar que la barra inferior es solo del taller.\n3. Crear una cita o recibir una solicitud.\n4. Registrar un coche y cambiar su estado.\n5. Crear un presupuesto y abrir el enlace del cliente.\n\nSi la vista previa no puede ejecutar el servidor y guardar datos, dímelo claramente y propón la alternativa más sencilla para probarlo de verdad desde el móvil. No me des instrucciones de ordenador con npm si hay otra opción.",
+      "status": "pending",
+      "model": "gemini-helium-high",
+      "client_type": "gemini-bridge",
+      "parent_message_id": null,
+      "created_at": "2026-12-28T22:35:17.876Z",
+      "sender": "ios",
+      "is_cancelled": false
     }
   ]
 }
