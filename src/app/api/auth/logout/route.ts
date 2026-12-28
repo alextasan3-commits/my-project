@@ -1,0 +1,16 @@
+import { cookies } from "next/headers";
+import { NextResponse } from "next/server";
+import { getDb } from "@/db";
+import { clearSessionCookie, deleteSessionByRawToken } from "@/lib/auth";
+import { SESSION_COOKIE_NAME } from "@/lib/constants";
+
+export async function POST() {
+  const cookieStore = await cookies();
+  const rawToken = cookieStore.get(SESSION_COOKIE_NAME)?.value;
+  if (rawToken) {
+    deleteSessionByRawToken(getDb(), rawToken);
+  }
+  const res = NextResponse.json({ ok: true });
+  clearSessionCookie(res);
+  return res;
+}
