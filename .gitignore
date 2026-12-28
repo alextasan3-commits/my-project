@@ -12,3 +12,12 @@ DerivedData/
 .cache/
 .DS_Store
 *.log
+.env
+.env.local
+.env.*.local
+data/*.db
+data/*.db-wal
+data/*.db-shm
+test-data/
+*.tsbuildinfo
+next-env.d.ts
