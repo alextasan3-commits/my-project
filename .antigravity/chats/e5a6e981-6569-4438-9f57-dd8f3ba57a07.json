@@ -4,5 +4,18 @@
   "createdAt": "2026-12-28T22:19:38.940Z",
   "filename": "e5a6e981-6569-4438-9f57-dd8f3ba57a07.json",
   "geminiStarted": false,
-  "messages": []
+  "messages": [
+    {
+      "id": "7aa6bd1d-f01a-42ad-963f-7317a3e722cf",
+      "role": "user",
+      "content": "Responde siempre en español de España. Deja en inglés solo el código, los nombres de archivos y los comandos.\n\nQuiero construir el MVP real de Kavanio. Eslogan: «Kavanio. Tu coche. Bajo control.»\n\nKavanio es una aplicación web instalable para talleres de coches. El taller la usa para recibir citas y actualizar el estado de cada coche. El cliente del taller reserva cita y sigue su coche paso a paso sin tener que llamar.\n\nIMPORTANTE: trabaja por fases. Primero entrégame solo el plan de la Fase 1 y espera mi aprobación antes de programar. No construyas todo de golpe.\n\nALCANCE DE LA FASE 1, MVP PEQUEÑO Y REAL:\n1. Registro e inicio de sesión seguro del taller.\n2. Cada taller solo puede ver y modificar sus propios datos. Nunca los de otro taller.\n3. El taller puede crear una cita manual y recibir solicitudes de cita.\n4. Calendario del taller: ver citas, aceptar, rechazar con motivo, cambiar día/hora y cancelar.\n5. Lista de coches en el taller con estado actual.\n6. Cambiar el estado de un coche en 1 o 2 toques, en menos de 5 segundos: recibido, diagnóstico, esperando aprobación de presupuesto, esperando piezas, en reparación, control de calidad y listo para recoger.\n7. Presupuesto sencillo por partidas que el cliente puede aprobar o rechazar, quedando registrada su respuesta con fecha y hora.\n8. Enlace seguro para el cliente, sin cuenta complicada, para ver el estado de su coche y responder al presupuesto. El enlace debe poder caducar o revocarse.\n9. Datos guardados de verdad en base de datos, no simulados en el navegador.\n10. Diseño móvil primero, claro, profesional y muy fácil para un dueño de taller poco tecnológico. Registrar un coche habitual debe llevar menos de 30 segundos.\n\nFUERA DE LA FASE 1:\n- Nada de coches 3D.\n- Nada de pagos ni suscripciones todavía.\n- Nada de mapa propio, chat complejo, estadísticas avanzadas, integraciones con programas de gestión ni panel comercial.\n- No inventes talleres, reseñas, estadísticas ni datos falsos. Si usas datos de ejemplo, etiquétalos claramente como DEMO y sepáralos de los datos reales.\n- No crees una arquitectura gigante. Nada de 25 tablas para el piloto: usa el modelo de datos mínimo necesario y justifica cada tabla.\n\nSEGURIDAD Y PRIVACIDAD:\n- Contraseñas y claves nunca en el código ni visibles en el navegador.\n- Permisos comprobados en el servidor/base de datos, no solo ocultando botones.\n- Piensa en RGPD desde el inicio: solo datos necesarios, poder borrar datos de un cliente y registrar quién aprobó un presupuesto.\n- No afirmes que cumple RGPD al 100 % sin revisión profesional.\n\nFORMA DE TRABAJAR:\n- Antes de programar, dime: tecnología propuesta y por qué, tablas mínimas, pantallas, riesgos y qué queda fuera.\n- Después de mi aprobación, construye solo la Fase 1.\n- Prueba lo que construyas: registro, login, crear cita, aceptar/rechazar, cambiar estado, aprobar presupuesto y que un taller no puede ver datos de otro.\n- Al terminar cada fase, dime qué está hecho y probado, qué está simulado y qué falta. No digas que algo funciona si no lo has probado.\n- Si necesitas una cuenta externa, una clave o pagar algo, párate y pregúntame antes. No crees cuentas ni gastes dinero sin mi aprobación.\n\nEmpieza ahora solo con el plan de la Fase 1. No programes todavía.",
+      "status": "pending",
+      "model": "gemini-helium-high",
+      "client_type": "gemini-bridge",
+      "parent_message_id": null,
+      "created_at": "2026-12-28T22:21:21.526Z",
+      "sender": "ios",
+      "is_cancelled": false
+    }
+  ]
 }
