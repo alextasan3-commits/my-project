@@ -172,6 +172,18 @@
       "created_at": "2026-12-28T23:11:27.376Z",
       "sender": "ios",
       "is_cancelled": false
+    },
+    {
+      "id": "937ae154-0825-4a7d-8870-4b3e1de46460",
+      "role": "agent",
+      "content": "error: Your current account is not eligible for Gemini Code Assist for individuals because it is not currently available in your location.\nAGY_ERROR: {\"short_error\":\"PERMISSION_DENIED (code 403): Your current account is not eligible for Gemini Code Assist for individuals because it is not currently available in your location.\",\"status\":\"PERMISSION_DENIED\",\"error_code\":403,\"code_kind\":\"http\",\"retryable\":false,\"error_id\":\"db94f991-e57c-41d4-84d1-6f2329afb604-4-1008\"}\nYour current account is not eligible for Gemini Code Assist for individuals because it is not currently available in your location.",
+      "status": "error",
+      "model": "gemini-helium-high",
+      "client_type": "gemini-bridge",
+      "parent_message_id": "653e7d1b-383e-4f82-9bd6-217f19c702a6",
+      "created_at": "2026-12-28T23:11:31.348Z",
+      "sender": "macOS",
+      "is_cancelled": false
     }
   ]
 }
