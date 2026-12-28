@@ -15,6 +15,7 @@ import {
   getWorkOrderDetail,
   listAppointments,
   listCustomers,
+  listQuotesForWorkshop,
   listWorkOrders,
   performAppointmentAction,
   registerWorkshop,
@@ -434,6 +435,12 @@ describe("Kavanio Fase 1 — Pruebas reales sobre SQLite", () => {
     );
     assert.equal(rejected.status, "rejected");
     assert.ok(rejected.respondedAt > 0);
+
+    // Aislamiento de la lista global de presupuestos por taller
+    const quotesA = listQuotesForWorkshop(db, workshopA.workshopId);
+    const quotesB = listQuotesForWorkshop(db, workshopB.workshopId);
+    assert.equal(quotesA.length, 2);
+    assert.equal(quotesB.length, 0);
   });
 
   it("7. Enlaces de cliente: caducidad por defecto de 30 días, enlace válido, caducado y revocado", () => {

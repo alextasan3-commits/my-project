@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import {
   CalendarCheck,
   CheckCircle2,
@@ -8,43 +9,36 @@ import {
   Clock,
 } from "lucide-react";
 import { BrandLogo } from "@/components/BrandLogo";
+import { ClientBottomNav } from "@/components/ClientBottomNav";
 import { getCurrentSession } from "@/lib/auth";
 
 export const dynamic = "force-dynamic";
 
 export default async function HomePage() {
   const session = await getCurrentSession();
+  // Si el usuario está en modo taller, no debe ver la portada ni navegación de cliente.
+  if (session) {
+    redirect("/panel");
+  }
 
   return (
-    <div className="min-h-screen bg-[#f6f8fa]">
+    <div className="min-h-screen bg-[#f6f8fa] pb-20 md:pb-0">
       <header className="border-b border-slate-200 bg-white">
         <div className="mx-auto flex h-16 max-w-5xl items-center justify-between px-4">
           <BrandLogo subtitle />
           <div className="flex items-center gap-2">
-            {session ? (
-              <Link
-                href="/panel"
-                className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-[#0f4c81] px-4 text-sm font-semibold text-white transition hover:bg-[#0b3a63]"
-              >
-                <span>Ir a mi taller</span>
-                <ArrowRight className="h-4 w-4" />
-              </Link>
-            ) : (
-              <>
-                <Link
-                  href="/login"
-                  className="inline-flex h-10 items-center rounded-xl px-3.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-100"
-                >
-                  Entrar
-                </Link>
-                <Link
-                  href="/registro"
-                  className="inline-flex h-10 items-center rounded-xl bg-[#0f4c81] px-4 text-sm font-semibold text-white transition hover:bg-[#0b3a63]"
-                >
-                  Soy un taller
-                </Link>
-              </>
-            )}
+            <Link
+              href="/login"
+              className="inline-flex h-10 items-center rounded-xl px-3.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-100"
+            >
+              Entrar
+            </Link>
+            <Link
+              href="/registro"
+              className="inline-flex h-10 items-center rounded-xl bg-[#0f4c81] px-4 text-sm font-semibold text-white transition hover:bg-[#0b3a63]"
+            >
+              Soy un taller
+            </Link>
           </div>
         </div>
       </header>
@@ -71,20 +65,18 @@ export default async function HomePage() {
 
           <div className="mt-8 flex flex-col items-center justify-center gap-3 sm:flex-row">
             <Link
-              href={session ? "/panel" : "/registro"}
+              href="/registro"
               className="inline-flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#0f4c81] px-6 text-base font-semibold text-white shadow-sm transition hover:bg-[#0b3a63] sm:w-auto"
             >
-              <span>{session ? "Abrir panel del taller" : "Registrar mi taller"}</span>
+              <span>Registrar mi taller</span>
               <ArrowRight className="h-4 w-4" />
             </Link>
-            {!session && (
-              <Link
-                href="/login"
-                className="inline-flex h-12 w-full items-center justify-center rounded-xl border border-slate-300 bg-white px-6 text-base font-semibold text-slate-800 transition hover:bg-slate-50 sm:w-auto"
-              >
-                Ya tengo cuenta
-              </Link>
-            )}
+            <Link
+              href="/login"
+              className="inline-flex h-12 w-full items-center justify-center rounded-xl border border-slate-300 bg-white px-6 text-base font-semibold text-slate-800 transition hover:bg-slate-50 sm:w-auto"
+            >
+              Ya tengo cuenta
+            </Link>
           </div>
         </div>
 
@@ -129,12 +121,15 @@ export default async function HomePage() {
           </div>
         </section>
 
-        <section className="mt-10 rounded-2xl border border-slate-200 bg-white p-5 sm:flex sm:items-center sm:justify-between sm:gap-6">
+        <section
+          id="mi-coche"
+          className="mt-10 scroll-mt-6 rounded-2xl border border-slate-200 bg-white p-5 sm:flex sm:items-center sm:justify-between sm:gap-6"
+        >
           <div className="flex items-start gap-3">
             <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0 text-[#0f4c81]" />
             <div>
               <h2 className="text-sm font-bold text-slate-900">
-                ¿Eres cliente de un taller?
+                Mi coche · ¿Eres cliente de un taller?
               </h2>
               <p className="mt-1 text-sm text-slate-600">
                 Abre directamente el enlace de seguimiento o solicitud de cita
@@ -150,6 +145,8 @@ export default async function HomePage() {
           revocables con caducidad.
         </footer>
       </main>
+
+      <ClientBottomNav />
     </div>
   );
 }
