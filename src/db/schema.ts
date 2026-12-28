@@ -1,20 +1,23 @@
 import {
-  sqliteTable,
+  pgTable,
   text,
   integer,
+  bigint,
   uniqueIndex,
   index,
-} from "drizzle-orm/sqlite-core";
+} from "drizzle-orm/pg-core";
 
 /**
- * Modelo mínimo de datos de la Fase 1 de Kavanio (11 tablas exactas).
+ * Modelo mínimo de datos de la Fase 1 de Kavanio (11 tablas exactas) en PostgreSQL.
  * Todas las tablas de negocio llevan `workshopId` para garantizar el
- * aislamiento estricto entre talleres y facilitar la futura migración a
- * PostgreSQL (donde se podrá añadir Row-Level Security sobre `workshop_id`).
+ * aislamiento estricto entre talleres y permitir activar Row-Level Security
+ * sobre `workshop_id` más adelante si se desea.
+ *
+ * Las marcas temporales se almacenan en milisegundos (BIGINT) con mode: "number".
  */
 
 // 1. Taller (raíz de aislamiento multi-taller)
-export const workshops = sqliteTable(
+export const workshops = pgTable(
   "workshops",
   {
     id: text("id").primaryKey(),
@@ -24,14 +27,14 @@ export const workshops = sqliteTable(
     address: text("address"),
     openingHours: text("opening_hours"),
     isDemo: integer("is_demo").notNull().default(0),
-    createdAt: integer("created_at").notNull(),
-    updatedAt: integer("updated_at").notNull(),
+    createdAt: bigint("created_at", { mode: "number" }).notNull(),
+    updatedAt: bigint("updated_at", { mode: "number" }).notNull(),
   },
   (table) => [uniqueIndex("workshops_slug_idx").on(table.slug)]
 );
 
 // 2. Usuarios de acceso del taller
-export const users = sqliteTable(
+export const users = pgTable(
   "users",
   {
     id: text("id").primaryKey(),
@@ -42,7 +45,7 @@ export const users = sqliteTable(
     passwordHash: text("password_hash").notNull(),
     fullName: text("full_name").notNull(),
     role: text("role").notNull().default("owner"), // owner | staff
-    createdAt: integer("created_at").notNull(),
+    createdAt: bigint("created_at", { mode: "number" }).notNull(),
   },
   (table) => [
     uniqueIndex("users_email_idx").on(table.email),
@@ -51,7 +54,7 @@ export const users = sqliteTable(
 );
 
 // 3. Sesiones activas en servidor (solo se almacena hash SHA-256 del token)
-export const sessions = sqliteTable(
+export const sessions = pgTable(
   "sessions",
   {
     id: text("id").primaryKey(),
@@ -59,8 +62,8 @@ export const sessions = sqliteTable(
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
     tokenHash: text("token_hash").notNull(),
-    expiresAt: integer("expires_at").notNull(),
-    createdAt: integer("created_at").notNull(),
+    expiresAt: bigint("expires_at", { mode: "number" }).notNull(),
+    createdAt: bigint("created_at", { mode: "number" }).notNull(),
   },
   (table) => [
     uniqueIndex("sessions_token_hash_idx").on(table.tokenHash),
@@ -69,7 +72,7 @@ export const sessions = sqliteTable(
 );
 
 // 4. Clientes del taller (minimización RGPD + anonimización/supresión)
-export const customers = sqliteTable(
+export const customers = pgTable(
   "customers",
   {
     id: text("id").primaryKey(),
@@ -79,10 +82,10 @@ export const customers = sqliteTable(
     fullName: text("full_name").notNull(),
     phone: text("phone").notNull(),
     email: text("email"),
-    privacyAcceptedAt: integer("privacy_accepted_at"),
-    anonymizedAt: integer("anonymized_at"),
-    createdAt: integer("created_at").notNull(),
-    updatedAt: integer("updated_at").notNull(),
+    privacyAcceptedAt: bigint("privacy_accepted_at", { mode: "number" }),
+    anonymizedAt: bigint("anonymized_at", { mode: "number" }),
+    createdAt: bigint("created_at", { mode: "number" }).notNull(),
+    updatedAt: bigint("updated_at", { mode: "number" }).notNull(),
   },
   (table) => [
     index("customers_workshop_idx").on(table.workshopId),
@@ -91,7 +94,7 @@ export const customers = sqliteTable(
 );
 
 // 5. Vehículos asociados al cliente y taller
-export const vehicles = sqliteTable(
+export const vehicles = pgTable(
   "vehicles",
   {
     id: text("id").primaryKey(),
@@ -105,8 +108,8 @@ export const vehicles = sqliteTable(
     makeModel: text("make_model").notNull(),
     year: integer("year"),
     notes: text("notes"),
-    createdAt: integer("created_at").notNull(),
-    updatedAt: integer("updated_at").notNull(),
+    createdAt: bigint("created_at", { mode: "number" }).notNull(),
+    updatedAt: bigint("updated_at", { mode: "number" }).notNull(),
   },
   (table) => [
     uniqueIndex("vehicles_workshop_plate_idx").on(
@@ -118,7 +121,7 @@ export const vehicles = sqliteTable(
 );
 
 // 6. Citas y solicitudes públicas
-export const appointments = sqliteTable(
+export const appointments = pgTable(
   "appointments",
   {
     id: text("id").primaryKey(),
@@ -136,8 +139,8 @@ export const appointments = sqliteTable(
     source: text("source").notNull().default("manual"), // manual | public_request
     status: text("status").notNull().default("pending"), // pending | accepted | rejected | cancelled | completed
     rejectionReason: text("rejection_reason"),
-    createdAt: integer("created_at").notNull(),
-    updatedAt: integer("updated_at").notNull(),
+    createdAt: bigint("created_at", { mode: "number" }).notNull(),
+    updatedAt: bigint("updated_at", { mode: "number" }).notNull(),
   },
   (table) => [
     index("appointments_workshop_status_idx").on(table.workshopId, table.status),
@@ -149,7 +152,7 @@ export const appointments = sqliteTable(
 );
 
 // 7. Órdenes de trabajo / coches en el taller
-export const workOrders = sqliteTable(
+export const workOrders = pgTable(
   "work_orders",
   {
     id: text("id").primaryKey(),
@@ -166,9 +169,9 @@ export const workOrders = sqliteTable(
     summary: text("summary").notNull(),
     publicNote: text("public_note"),
     isArchived: integer("is_archived").notNull().default(0),
-    createdAt: integer("created_at").notNull(),
-    updatedAt: integer("updated_at").notNull(),
-    closedAt: integer("closed_at"),
+    createdAt: bigint("created_at", { mode: "number" }).notNull(),
+    updatedAt: bigint("updated_at", { mode: "number" }).notNull(),
+    closedAt: bigint("closed_at", { mode: "number" }),
   },
   (table) => [
     index("work_orders_workshop_status_idx").on(table.workshopId, table.status),
@@ -177,7 +180,7 @@ export const workOrders = sqliteTable(
 );
 
 // 8. Historial paso a paso de la orden (trazabilidad para cliente y taller)
-export const workOrderEvents = sqliteTable(
+export const workOrderEvents = pgTable(
   "work_order_events",
   {
     id: text("id").primaryKey(),
@@ -192,7 +195,7 @@ export const workOrderEvents = sqliteTable(
     actorType: text("actor_type").notNull(), // workshop | customer
     eventType: text("event_type").notNull(), // status_change | note | quote_sent | quote_approved | quote_rejected | link_created | link_revoked | rgpd_erasure
     note: text("note"),
-    createdAt: integer("created_at").notNull(),
+    createdAt: bigint("created_at", { mode: "number" }).notNull(),
   },
   (table) => [
     index("work_order_events_order_idx").on(table.workOrderId, table.createdAt),
@@ -201,7 +204,7 @@ export const workOrderEvents = sqliteTable(
 );
 
 // 9. Presupuesto asociado a la orden de trabajo
-export const quotes = sqliteTable(
+export const quotes = pgTable(
   "quotes",
   {
     id: text("id").primaryKey(),
@@ -215,12 +218,12 @@ export const quotes = sqliteTable(
     notes: text("notes"),
     status: text("status").notNull().default("draft"), // draft | sent | approved | rejected
     totalCents: integer("total_cents").notNull().default(0),
-    sentAt: integer("sent_at"),
-    respondedAt: integer("responded_at"),
+    sentAt: bigint("sent_at", { mode: "number" }),
+    respondedAt: bigint("responded_at", { mode: "number" }),
     respondedByName: text("responded_by_name"),
     responseNote: text("response_note"),
-    createdAt: integer("created_at").notNull(),
-    updatedAt: integer("updated_at").notNull(),
+    createdAt: bigint("created_at", { mode: "number" }).notNull(),
+    updatedAt: bigint("updated_at", { mode: "number" }).notNull(),
   },
   (table) => [
     index("quotes_workshop_idx").on(table.workshopId),
@@ -229,7 +232,7 @@ export const quotes = sqliteTable(
 );
 
 // 10. Partidas del presupuesto (total siempre calculado en el servidor)
-export const quoteItems = sqliteTable(
+export const quoteItems = pgTable(
   "quote_items",
   {
     id: text("id").primaryKey(),
@@ -252,7 +255,7 @@ export const quoteItems = sqliteTable(
 );
 
 // 11. Enlaces seguros del cliente (token guardado solo como hash SHA-256)
-export const trackingLinks = sqliteTable(
+export const trackingLinks = pgTable(
   "tracking_links",
   {
     id: text("id").primaryKey(),
@@ -263,10 +266,10 @@ export const trackingLinks = sqliteTable(
       .notNull()
       .references(() => workOrders.id, { onDelete: "cascade" }),
     tokenHash: text("token_hash").notNull(),
-    expiresAt: integer("expires_at").notNull(),
-    revokedAt: integer("revoked_at"),
-    lastAccessedAt: integer("last_accessed_at"),
-    createdAt: integer("created_at").notNull(),
+    expiresAt: bigint("expires_at", { mode: "number" }).notNull(),
+    revokedAt: bigint("revoked_at", { mode: "number" }),
+    lastAccessedAt: bigint("last_accessed_at", { mode: "number" }),
+    createdAt: bigint("created_at", { mode: "number" }).notNull(),
   },
   (table) => [
     uniqueIndex("tracking_links_token_hash_idx").on(table.tokenHash),

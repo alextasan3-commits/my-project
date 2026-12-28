@@ -1,0 +1,39 @@
+# Blueprint gratuito de Render para Kavanio (sin tarjeta).
+# Incluye:
+# - 1 servicio web Next.js gratuito con HTTPS real automático (*.onrender.com)
+# - 1 base de datos PostgreSQL gratuita en la misma región (Frankfurt, UE)
+#
+# IMPORTANTE: el plan gratuito de PostgreSQL en Render caduca a los 30 días
+# desde su creación y el servicio web se suspende tras 15 min sin actividad
+# (tarda ~30-60 s en despertar). Ideal para pruebas gratuitas sin tarjeta.
+
+services:
+  - type: web
+    name: kavanio
+    runtime: node
+    plan: free
+    region: frankfurt
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: kavanio-db
+          property: connectionString
+      - key: NODE_VERSION
+        value: "22"
+      - key: NODE_ENV
+        value: production
+      - key: SECURE_COOKIES
+        value: "true"
+      - key: TRACKING_LINK_TTL_DAYS
+        value: "30"
+
+databases:
+  - name: kavanio-db
+    plan: free
+    region: frankfurt
+    databaseName: kavanio
+    user: kavanio_user
