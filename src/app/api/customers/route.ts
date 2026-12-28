@@ -10,7 +10,8 @@ export async function GET(req: NextRequest) {
 
   try {
     const q = req.nextUrl.searchParams.get("q") ?? undefined;
-    const items = listCustomers(getDb(), session.workshopId, q);
+    const db = await getDb();
+    const items = await listCustomers(db, session.workshopId, q);
     return NextResponse.json({ items });
   } catch (err) {
     return handleApiError(err);

@@ -10,8 +10,9 @@ export async function GET(req: NextRequest) {
 
   try {
     const q = req.nextUrl.searchParams.get("q") ?? "";
-    const results = searchVehiclesAndCustomers(
-      getDb(),
+    const db = await getDb();
+    const results = await searchVehiclesAndCustomers(
+      db,
       session.workshopId,
       q
     );

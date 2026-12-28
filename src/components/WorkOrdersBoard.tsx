@@ -12,6 +12,7 @@ import {
   Check,
   Car,
   FileText,
+  ExternalLink,
 } from "lucide-react";
 import {
   QUOTE_STATUS_META,
@@ -281,6 +282,15 @@ export function WorkOrdersBoard({
                 )}
                 <span>{copied ? "Copiado" : "Copiar enlace"}</span>
               </button>
+              <a
+                href={createdBanner.trackingUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-emerald-300 bg-white px-3 text-xs font-semibold text-emerald-900 hover:bg-emerald-50"
+              >
+                <ExternalLink className="h-3.5 w-3.5" />
+                <span>Abrir enlace</span>
+              </a>
               <Link
                 href={`/panel/coches/${createdBanner.workOrderId}`}
                 className="inline-flex h-9 items-center rounded-lg border border-emerald-300 bg-white px-3 text-xs font-semibold text-emerald-900"

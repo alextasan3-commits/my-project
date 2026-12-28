@@ -16,8 +16,9 @@ export async function GET(req: NextRequest) {
         ? (statusParam as QuoteStatus)
         : undefined;
 
-    const items = listQuotesForWorkshop(
-      getDb(),
+    const db = await getDb();
+    const items = await listQuotesForWorkshop(
+      db,
       session.workshopId,
       validStatus
     );

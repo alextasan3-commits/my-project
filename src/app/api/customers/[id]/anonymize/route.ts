@@ -13,7 +13,8 @@ export async function POST(
 
   try {
     const { id } = await context.params;
-    const result = anonymizeCustomerData(getDb(), session.workshopId, id);
+    const db = await getDb();
+    const result = await anonymizeCustomerData(db, session.workshopId, id);
     return NextResponse.json(result);
   } catch (err) {
     return handleApiError(err);
