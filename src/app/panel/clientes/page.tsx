@@ -7,7 +7,8 @@ export const dynamic = "force-dynamic";
 
 export default async function CustomersPage() {
   const session = await requirePageSession();
-  const items = listCustomers(getDb(), session.workshopId);
+  const db = await getDb();
+  const items = await listCustomers(db, session.workshopId);
 
   return <CustomersClient initialItems={items} />;
 }

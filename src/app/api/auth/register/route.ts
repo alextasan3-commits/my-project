@@ -19,9 +19,9 @@ export async function POST(req: NextRequest) {
 
     const body = await req.json();
     const parsed = registerWorkshopSchema.parse(body);
-    const db = getDb();
+    const db = await getDb();
 
-    const created = registerWorkshop(db, {
+    const created = await registerWorkshop(db, {
       workshopName: parsed.workshopName,
       ownerName: parsed.ownerName,
       email: parsed.email,

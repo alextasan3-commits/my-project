@@ -13,7 +13,8 @@ export async function POST(
 
   try {
     const { id, quoteId } = await context.params;
-    const sent = sendExistingQuote(getDb(), session.workshopId, id, quoteId);
+    const db = await getDb();
+    const sent = await sendExistingQuote(db, session.workshopId, id, quoteId);
     return NextResponse.json(sent);
   } catch (err) {
     return handleApiError(err);

@@ -7,7 +7,8 @@ export const dynamic = "force-dynamic";
 
 export default async function PanelPage() {
   const session = await requirePageSession();
-  const items = listWorkOrders(getDb(), session.workshopId, {
+  const db = await getDb();
+  const items = await listWorkOrders(db, session.workshopId, {
     includeArchived: false,
   });
 

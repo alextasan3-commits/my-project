@@ -10,7 +10,8 @@ export async function GET() {
   if (session instanceof NextResponse) return session;
 
   try {
-    const workshop = getWorkshopById(getDb(), session.workshopId);
+    const db = await getDb();
+    const workshop = await getWorkshopById(db, session.workshopId);
     return NextResponse.json({ workshop });
   } catch (err) {
     return handleApiError(err);
@@ -24,7 +25,8 @@ export async function PATCH(req: NextRequest) {
   try {
     const body = await req.json();
     const parsed = workshopSettingsSchema.parse(body);
-    const workshop = updateWorkshopSettings(getDb(), session.workshopId, {
+    const db = await getDb();
+    const workshop = await updateWorkshopSettings(db, session.workshopId, {
       name: parsed.name,
       phone: parsed.phone || undefined,
       address: parsed.address || undefined,

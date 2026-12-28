@@ -26,7 +26,8 @@ export async function POST(
 
     const body = await req.json();
     const parsed = customerQuoteResponseSchema.parse(body);
-    const result = respondToQuoteByToken(getDb(), token, quoteId, {
+    const db = await getDb();
+    const result = await respondToQuoteByToken(db, token, quoteId, {
       decision: parsed.decision,
       respondedByName: parsed.respondedByName,
       responseNote: parsed.responseNote || undefined,

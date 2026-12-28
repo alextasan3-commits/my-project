@@ -14,7 +14,8 @@ export default async function PublicWorkshopAppointmentPage({
   params: Promise<{ slug: string }>;
 }) {
   const { slug } = await params;
-  const workshop = getPublicWorkshopBySlug(getDb(), slug);
+  const db = await getDb();
+  const workshop = await getPublicWorkshopBySlug(db, slug);
 
   if (!workshop) {
     notFound();

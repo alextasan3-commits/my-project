@@ -20,7 +20,8 @@ export async function POST(
         ? Math.floor(body.ttlDays)
         : undefined;
 
-    const created = createTrackingLink(getDb(), session.workshopId, id, {
+    const db = await getDb();
+    const created = await createTrackingLink(db, session.workshopId, id, {
       ttlDays,
       revokePrevious,
     });

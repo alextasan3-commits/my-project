@@ -16,8 +16,9 @@ export async function PATCH(
     const { id } = await context.params;
     const body = await req.json();
     const parsed = appointmentActionSchema.parse(body);
-    const result = performAppointmentAction(
-      getDb(),
+    const db = await getDb();
+    const result = await performAppointmentAction(
+      db,
       session.workshopId,
       id,
       parsed

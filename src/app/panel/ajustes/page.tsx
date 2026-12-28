@@ -7,7 +7,8 @@ export const dynamic = "force-dynamic";
 
 export default async function SettingsPage() {
   const session = await requirePageSession();
-  const workshop = getWorkshopById(getDb(), session.workshopId);
+  const db = await getDb();
+  const workshop = await getWorkshopById(db, session.workshopId);
 
   return <SettingsClient initialWorkshop={workshop} />;
 }

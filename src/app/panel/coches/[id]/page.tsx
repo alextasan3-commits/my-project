@@ -15,7 +15,8 @@ export default async function WorkOrderDetailPage({
   const { id } = await params;
 
   try {
-    const detail = getWorkOrderDetail(getDb(), session.workshopId, id);
+    const db = await getDb();
+    const detail = await getWorkOrderDetail(db, session.workshopId, id);
     return <WorkOrderDetailClient initialDetail={detail} />;
   } catch (err) {
     if (err instanceof AppError && err.status === 404) {

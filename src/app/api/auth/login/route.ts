@@ -22,10 +22,10 @@ export async function POST(req: NextRequest) {
 
     const body = await req.json();
     const parsed = loginSchema.parse(body);
-    const db = getDb();
+    const db = await getDb();
 
-    const user = authenticateUser(db, parsed.email, parsed.password);
-    const workshop = getWorkshopById(db, user.workshopId);
+    const user = await authenticateUser(db, parsed.email, parsed.password);
+    const workshop = await getWorkshopById(db, user.workshopId);
     const { rawToken, expiresAt } = await createSessionRecord(db, user.id);
 
     const res = NextResponse.json({

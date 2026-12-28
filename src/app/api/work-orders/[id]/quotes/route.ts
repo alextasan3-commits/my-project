@@ -16,7 +16,8 @@ export async function POST(
     const { id } = await context.params;
     const body = await req.json();
     const parsed = saveQuoteSchema.parse(body);
-    const saved = saveQuoteForWorkOrder(getDb(), session.workshopId, id, {
+    const db = await getDb();
+    const saved = await saveQuoteForWorkOrder(db, session.workshopId, id, {
       quoteId: parsed.quoteId,
       title: parsed.title,
       notes: parsed.notes || undefined,

@@ -8,7 +8,8 @@ export async function POST() {
   const cookieStore = await cookies();
   const rawToken = cookieStore.get(SESSION_COOKIE_NAME)?.value;
   if (rawToken) {
-    deleteSessionByRawToken(getDb(), rawToken);
+    const db = await getDb();
+    await deleteSessionByRawToken(db, rawToken);
   }
   const res = NextResponse.json({ ok: true });
   clearSessionCookie(res);

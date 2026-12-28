@@ -9,7 +9,8 @@ export async function GET(
 ) {
   try {
     const { token } = await context.params;
-    const data = resolvePublicTracking(getDb(), token, true);
+    const db = await getDb();
+    const data = await resolvePublicTracking(db, token, true);
     if (data.state !== "valid") {
       const status = data.state === "not_found" ? 404 : 410;
       return NextResponse.json({ state: data.state }, { status });

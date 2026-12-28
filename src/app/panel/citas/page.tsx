@@ -7,7 +7,8 @@ export const dynamic = "force-dynamic";
 
 export default async function AppointmentsPage() {
   const session = await requirePageSession();
-  const items = listAppointments(getDb(), session.workshopId);
+  const db = await getDb();
+  const items = await listAppointments(db, session.workshopId);
 
   return (
     <AppointmentsBoard

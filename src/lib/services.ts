@@ -1,5 +1,5 @@
-import { and, desc, eq, gt, isNull, like, or, asc } from "drizzle-orm";
-import { schema, type AppDatabase } from "@/db";
+import { and, asc, desc, eq, ilike, isNull, or } from "drizzle-orm";
+import { schema, type AppDatabase, type AppTransaction } from "@/db";
 import {
   DEFAULT_TRACKING_LINK_TTL_DAYS,
   WORK_ORDER_STATUS_META,
@@ -32,24 +32,26 @@ export class AppError extends Error {
 /* Autenticación y gestión de taller                                          */
 /* -------------------------------------------------------------------------- */
 
-function generateUniqueSlug(db: AppDatabase, baseName: string): string {
+async function generateUniqueSlug(
+  db: AppDatabase,
+  baseName: string
+): Promise<string> {
   const base = slugifyWorkshopName(baseName);
   let candidate = base;
   let suffix = 1;
-  while (
-    db
+  while (true) {
+    const [existing] = await db
       .select({ id: schema.workshops.id })
       .from(schema.workshops)
       .where(eq(schema.workshops.slug, candidate))
-      .get()
-  ) {
+      .limit(1);
+    if (!existing) return candidate;
     suffix += 1;
     candidate = `${base}-${suffix}`;
   }
-  return candidate;
 }
 
-export function registerWorkshop(
+export async function registerWorkshop(
   db: AppDatabase,
   input: {
     workshopName: string;
@@ -61,11 +63,11 @@ export function registerWorkshop(
   }
 ) {
   const email = input.email.trim().toLowerCase();
-  const existing = db
+  const [existing] = await db
     .select({ id: schema.users.id })
     .from(schema.users)
     .where(eq(schema.users.email, email))
-    .get();
+    .limit(1);
 
   if (existing) {
     throw new AppError(
@@ -78,35 +80,31 @@ export function registerWorkshop(
   const now = Date.now();
   const workshopId = generateId();
   const userId = generateId();
-  const slug = generateUniqueSlug(db, input.workshopName);
+  const slug = await generateUniqueSlug(db, input.workshopName);
   const passwordHash = hashPassword(input.password);
 
-  db.transaction((tx) => {
-    tx.insert(schema.workshops)
-      .values({
-        id: workshopId,
-        name: input.workshopName.trim(),
-        slug,
-        phone: input.phone?.trim() || null,
-        address: null,
-        openingHours: null,
-        isDemo: input.isDemo ? 1 : 0,
-        createdAt: now,
-        updatedAt: now,
-      })
-      .run();
+  await db.transaction(async (tx) => {
+    await tx.insert(schema.workshops).values({
+      id: workshopId,
+      name: input.workshopName.trim(),
+      slug,
+      phone: input.phone?.trim() || null,
+      address: null,
+      openingHours: null,
+      isDemo: input.isDemo ? 1 : 0,
+      createdAt: now,
+      updatedAt: now,
+    });
 
-    tx.insert(schema.users)
-      .values({
-        id: userId,
-        workshopId,
-        email,
-        passwordHash,
-        fullName: input.ownerName.trim(),
-        role: "owner",
-        createdAt: now,
-      })
-      .run();
+    await tx.insert(schema.users).values({
+      id: userId,
+      workshopId,
+      email,
+      passwordHash,
+      fullName: input.ownerName.trim(),
+      role: "owner",
+      createdAt: now,
+    });
   });
 
   return {
@@ -118,13 +116,13 @@ export function registerWorkshop(
   };
 }
 
-export function authenticateUser(
+export async function authenticateUser(
   db: AppDatabase,
   emailInput: string,
   password: string
 ) {
   const email = emailInput.trim().toLowerCase();
-  const user = db
+  const [user] = await db
     .select({
       id: schema.users.id,
       workshopId: schema.users.workshopId,
@@ -135,7 +133,7 @@ export function authenticateUser(
     })
     .from(schema.users)
     .where(eq(schema.users.email, email))
-    .get();
+    .limit(1);
 
   if (!user || !verifyPassword(password, user.passwordHash)) {
     throw new AppError(
@@ -154,20 +152,20 @@ export function authenticateUser(
   };
 }
 
-export function getWorkshopById(db: AppDatabase, workshopId: string) {
-  const workshop = db
+export async function getWorkshopById(db: AppDatabase, workshopId: string) {
+  const [workshop] = await db
     .select()
     .from(schema.workshops)
     .where(eq(schema.workshops.id, workshopId))
-    .get();
+    .limit(1);
   if (!workshop) {
     throw new AppError("Taller no encontrado.", 404);
   }
   return workshop;
 }
 
-export function getPublicWorkshopBySlug(db: AppDatabase, slug: string) {
-  const workshop = db
+export async function getPublicWorkshopBySlug(db: AppDatabase, slug: string) {
+  const [workshop] = await db
     .select({
       id: schema.workshops.id,
       name: schema.workshops.name,
@@ -179,12 +177,12 @@ export function getPublicWorkshopBySlug(db: AppDatabase, slug: string) {
     })
     .from(schema.workshops)
     .where(eq(schema.workshops.slug, slug))
-    .get();
+    .limit(1);
 
   return workshop ?? null;
 }
 
-export function updateWorkshopSettings(
+export async function updateWorkshopSettings(
   db: AppDatabase,
   workshopId: string,
   input: {
@@ -195,7 +193,7 @@ export function updateWorkshopSettings(
   }
 ) {
   const now = Date.now();
-  const result = db
+  const updated = await db
     .update(schema.workshops)
     .set({
       name: input.name.trim(),
@@ -205,9 +203,9 @@ export function updateWorkshopSettings(
       updatedAt: now,
     })
     .where(eq(schema.workshops.id, workshopId))
-    .run();
+    .returning({ id: schema.workshops.id });
 
-  if (result.changes === 0) {
+  if (updated.length === 0) {
     throw new AppError("Taller no encontrado.", 404);
   }
   return getWorkshopById(db, workshopId);
@@ -217,8 +215,8 @@ export function updateWorkshopSettings(
 /* Helpers internos para cliente + vehículo (aislados por workshopId)         */
 /* -------------------------------------------------------------------------- */
 
-function upsertCustomerAndVehicle(
-  tx: Parameters<Parameters<AppDatabase["transaction"]>[0]>[0],
+async function upsertCustomerAndVehicle(
+  tx: AppTransaction,
   workshopId: string,
   input: {
     customerName: string;
@@ -236,7 +234,7 @@ function upsertCustomerAndVehicle(
   const email = input.customerEmail?.trim().toLowerCase() || null;
 
   // 1) Si el vehículo ya existe en ESTE taller, lo reutilizamos y actualizamos lo mínimo
-  const existingVehicle = tx
+  const [existingVehicle] = await tx
     .select()
     .from(schema.vehicles)
     .where(
@@ -245,10 +243,10 @@ function upsertCustomerAndVehicle(
         eq(schema.vehicles.licensePlate, plate)
       )
     )
-    .get();
+    .limit(1);
 
   if (existingVehicle) {
-    const existingCustomer = tx
+    const [existingCustomer] = await tx
       .select()
       .from(schema.customers)
       .where(
@@ -257,10 +255,11 @@ function upsertCustomerAndVehicle(
           eq(schema.customers.workshopId, workshopId)
         )
       )
-      .get();
+      .limit(1);
 
     if (existingCustomer && !existingCustomer.anonymizedAt) {
-      tx.update(schema.customers)
+      await tx
+        .update(schema.customers)
         .set({
           fullName: input.customerName.trim(),
           phone,
@@ -275,10 +274,10 @@ function upsertCustomerAndVehicle(
             eq(schema.customers.id, existingCustomer.id),
             eq(schema.customers.workshopId, workshopId)
           )
-        )
-        .run();
+        );
 
-      tx.update(schema.vehicles)
+      await tx
+        .update(schema.vehicles)
         .set({
           makeModel: input.makeModel.trim(),
           year: input.year ?? existingVehicle.year,
@@ -289,28 +288,26 @@ function upsertCustomerAndVehicle(
             eq(schema.vehicles.id, existingVehicle.id),
             eq(schema.vehicles.workshopId, workshopId)
           )
-        )
-        .run();
+        );
 
       return { customerId: existingCustomer.id, vehicleId: existingVehicle.id };
     }
 
     // Si el cliente anterior fue anonimizado por RGPD, creamos una nueva ficha de cliente
     const newCustomerId = generateId();
-    tx.insert(schema.customers)
-      .values({
-        id: newCustomerId,
-        workshopId,
-        fullName: input.customerName.trim(),
-        phone,
-        email,
-        privacyAcceptedAt: input.privacyAccepted ? now : null,
-        createdAt: now,
-        updatedAt: now,
-      })
-      .run();
+    await tx.insert(schema.customers).values({
+      id: newCustomerId,
+      workshopId,
+      fullName: input.customerName.trim(),
+      phone,
+      email,
+      privacyAcceptedAt: input.privacyAccepted ? now : null,
+      createdAt: now,
+      updatedAt: now,
+    });
 
-    tx.update(schema.vehicles)
+    await tx
+      .update(schema.vehicles)
       .set({
         customerId: newCustomerId,
         makeModel: input.makeModel.trim(),
@@ -322,14 +319,13 @@ function upsertCustomerAndVehicle(
           eq(schema.vehicles.id, existingVehicle.id),
           eq(schema.vehicles.workshopId, workshopId)
         )
-      )
-      .run();
+      );
 
     return { customerId: newCustomerId, vehicleId: existingVehicle.id };
   }
 
   // 2) Buscar cliente activo por teléfono dentro de ESTE taller
-  const existingCustomer = tx
+  const [existingCustomer] = await tx
     .select()
     .from(schema.customers)
     .where(
@@ -339,12 +335,13 @@ function upsertCustomerAndVehicle(
         isNull(schema.customers.anonymizedAt)
       )
     )
-    .get();
+    .limit(1);
 
   let customerId: string;
   if (existingCustomer) {
     customerId = existingCustomer.id;
-    tx.update(schema.customers)
+    await tx
+      .update(schema.customers)
       .set({
         fullName: input.customerName.trim(),
         email: email ?? existingCustomer.email,
@@ -358,38 +355,33 @@ function upsertCustomerAndVehicle(
           eq(schema.customers.id, customerId),
           eq(schema.customers.workshopId, workshopId)
         )
-      )
-      .run();
+      );
   } else {
     customerId = generateId();
-    tx.insert(schema.customers)
-      .values({
-        id: customerId,
-        workshopId,
-        fullName: input.customerName.trim(),
-        phone,
-        email,
-        privacyAcceptedAt: input.privacyAccepted ? now : null,
-        createdAt: now,
-        updatedAt: now,
-      })
-      .run();
+    await tx.insert(schema.customers).values({
+      id: customerId,
+      workshopId,
+      fullName: input.customerName.trim(),
+      phone,
+      email,
+      privacyAcceptedAt: input.privacyAccepted ? now : null,
+      createdAt: now,
+      updatedAt: now,
+    });
   }
 
   const vehicleId = generateId();
-  tx.insert(schema.vehicles)
-    .values({
-      id: vehicleId,
-      workshopId,
-      customerId,
-      licensePlate: plate,
-      makeModel: input.makeModel.trim(),
-      year: input.year ?? null,
-      notes: null,
-      createdAt: now,
-      updatedAt: now,
-    })
-    .run();
+  await tx.insert(schema.vehicles).values({
+    id: vehicleId,
+    workshopId,
+    customerId,
+    licensePlate: plate,
+    makeModel: input.makeModel.trim(),
+    year: input.year ?? null,
+    notes: null,
+    createdAt: now,
+    updatedAt: now,
+  });
 
   return { customerId, vehicleId };
 }
@@ -398,7 +390,7 @@ function upsertCustomerAndVehicle(
 /* Búsqueda rápida de cliente/vehículo (<30 s al registrar coche habitual)    */
 /* -------------------------------------------------------------------------- */
 
-export function searchVehiclesAndCustomers(
+export async function searchVehiclesAndCustomers(
   db: AppDatabase,
   workshopId: string,
   queryRaw: string
@@ -408,7 +400,7 @@ export function searchVehiclesAndCustomers(
   const plateQ = `%${normalizePlate(q)}%`;
   const textQ = `%${q}%`;
 
-  const rows = db
+  const rows = await db
     .select({
       vehicleId: schema.vehicles.id,
       licensePlate: schema.vehicles.licensePlate,
@@ -430,14 +422,13 @@ export function searchVehiclesAndCustomers(
         eq(schema.customers.workshopId, workshopId),
         isNull(schema.customers.anonymizedAt),
         or(
-          like(schema.vehicles.licensePlate, plateQ),
-          like(schema.customers.phone, textQ),
-          like(schema.customers.fullName, textQ)
+          ilike(schema.vehicles.licensePlate, plateQ),
+          ilike(schema.customers.phone, textQ),
+          ilike(schema.customers.fullName, textQ)
         )
       )
     )
-    .limit(8)
-    .all();
+    .limit(8);
 
   return rows;
 }
@@ -446,7 +437,7 @@ export function searchVehiclesAndCustomers(
 /* Órdenes de trabajo / Coches en el taller                                   */
 /* -------------------------------------------------------------------------- */
 
-export function createWorkOrder(
+export async function createWorkOrder(
   db: AppDatabase,
   workshopId: string,
   input: {
@@ -467,68 +458,64 @@ export function createWorkOrder(
   let trackingToken: string | null = null;
   let trackingExpiresAt: number | null = null;
 
-  db.transaction((tx) => {
-    const { vehicleId } = upsertCustomerAndVehicle(tx, workshopId, input);
+  await db.transaction(async (tx) => {
+    const { vehicleId } = await upsertCustomerAndVehicle(
+      tx,
+      workshopId,
+      input
+    );
 
-    tx.insert(schema.workOrders)
-      .values({
-        id: workOrderId,
-        workshopId,
-        vehicleId,
-        appointmentId: input.appointmentId ?? null,
-        status: "received",
-        summary: input.summary.trim(),
-        publicNote: input.publicNote?.trim() || null,
-        isArchived: 0,
-        createdAt: now,
-        updatedAt: now,
-        closedAt: null,
-      })
-      .run();
+    await tx.insert(schema.workOrders).values({
+      id: workOrderId,
+      workshopId,
+      vehicleId,
+      appointmentId: input.appointmentId ?? null,
+      status: "received",
+      summary: input.summary.trim(),
+      publicNote: input.publicNote?.trim() || null,
+      isArchived: 0,
+      createdAt: now,
+      updatedAt: now,
+      closedAt: null,
+    });
 
-    tx.insert(schema.workOrderEvents)
-      .values({
-        id: generateId(),
-        workshopId,
-        workOrderId,
-        fromStatus: null,
-        toStatus: "received",
-        actorType: "workshop",
-        eventType: "status_change",
-        note: "Coche recibido en el taller.",
-        createdAt: now,
-      })
-      .run();
+    await tx.insert(schema.workOrderEvents).values({
+      id: generateId(),
+      workshopId,
+      workOrderId,
+      fromStatus: null,
+      toStatus: "received",
+      actorType: "workshop",
+      eventType: "status_change",
+      note: "Coche recibido en el taller.",
+      createdAt: now,
+    });
 
     if (input.createTrackingLink !== false) {
       trackingToken = generateOpaqueToken(32);
       trackingExpiresAt = now + DEFAULT_TRACKING_LINK_TTL_DAYS * 86400 * 1000;
-      tx.insert(schema.trackingLinks)
-        .values({
-          id: generateId(),
-          workshopId,
-          workOrderId,
-          tokenHash: hashToken(trackingToken),
-          expiresAt: trackingExpiresAt,
-          revokedAt: null,
-          lastAccessedAt: null,
-          createdAt: now,
-        })
-        .run();
+      await tx.insert(schema.trackingLinks).values({
+        id: generateId(),
+        workshopId,
+        workOrderId,
+        tokenHash: hashToken(trackingToken),
+        expiresAt: trackingExpiresAt,
+        revokedAt: null,
+        lastAccessedAt: null,
+        createdAt: now,
+      });
 
-      tx.insert(schema.workOrderEvents)
-        .values({
-          id: generateId(),
-          workshopId,
-          workOrderId,
-          fromStatus: null,
-          toStatus: null,
-          actorType: "workshop",
-          eventType: "link_created",
-          note: "Enlace seguro de seguimiento generado.",
-          createdAt: now,
-        })
-        .run();
+      await tx.insert(schema.workOrderEvents).values({
+        id: generateId(),
+        workshopId,
+        workOrderId,
+        fromStatus: null,
+        toStatus: null,
+        actorType: "workshop",
+        eventType: "link_created",
+        note: "Enlace seguro de seguimiento generado.",
+        createdAt: now,
+      });
     }
   });
 
@@ -539,7 +526,7 @@ export function createWorkOrder(
   };
 }
 
-export function listWorkOrders(
+export async function listWorkOrders(
   db: AppDatabase,
   workshopId: string,
   options?: { status?: WorkOrderStatus; includeArchived?: boolean }
@@ -552,7 +539,7 @@ export function listWorkOrders(
     conditions.push(eq(schema.workOrders.isArchived, 0));
   }
 
-  const rows = db
+  const rows = await db
     .select({
       id: schema.workOrders.id,
       status: schema.workOrders.status,
@@ -580,41 +567,42 @@ export function listWorkOrders(
       eq(schema.vehicles.customerId, schema.customers.id)
     )
     .where(and(...conditions))
-    .orderBy(desc(schema.workOrders.updatedAt))
-    .all();
+    .orderBy(desc(schema.workOrders.updatedAt));
 
-  return rows.map((r) => {
-    const latestQuote = db
-      .select({
-        id: schema.quotes.id,
-        status: schema.quotes.status,
-        totalCents: schema.quotes.totalCents,
-      })
-      .from(schema.quotes)
-      .where(
-        and(
-          eq(schema.quotes.workOrderId, r.id),
-          eq(schema.quotes.workshopId, workshopId)
+  return Promise.all(
+    rows.map(async (r) => {
+      const [latestQuote] = await db
+        .select({
+          id: schema.quotes.id,
+          status: schema.quotes.status,
+          totalCents: schema.quotes.totalCents,
+        })
+        .from(schema.quotes)
+        .where(
+          and(
+            eq(schema.quotes.workOrderId, r.id),
+            eq(schema.quotes.workshopId, workshopId)
+          )
         )
-      )
-      .orderBy(desc(schema.quotes.updatedAt))
-      .get();
+        .orderBy(desc(schema.quotes.updatedAt))
+        .limit(1);
 
-    return {
-      ...r,
-      status: r.status as WorkOrderStatus,
-      isArchived: Boolean(r.isArchived),
-      latestQuote: latestQuote ?? null,
-    };
-  });
+      return {
+        ...r,
+        status: r.status as WorkOrderStatus,
+        isArchived: Boolean(r.isArchived),
+        latestQuote: latestQuote ?? null,
+      };
+    })
+  );
 }
 
-export function getWorkOrderDetail(
+export async function getWorkOrderDetail(
   db: AppDatabase,
   workshopId: string,
   workOrderId: string
 ) {
-  const row = db
+  const [row] = await db
     .select({
       id: schema.workOrders.id,
       workshopId: schema.workOrders.workshopId,
@@ -651,13 +639,13 @@ export function getWorkOrderDetail(
         eq(schema.workOrders.workshopId, workshopId)
       )
     )
-    .get();
+    .limit(1);
 
   if (!row) {
     throw new AppError("Coche u orden de trabajo no encontrada.", 404);
   }
 
-  const events = db
+  const events = await db
     .select()
     .from(schema.workOrderEvents)
     .where(
@@ -666,10 +654,9 @@ export function getWorkOrderDetail(
         eq(schema.workOrderEvents.workshopId, workshopId)
       )
     )
-    .orderBy(desc(schema.workOrderEvents.createdAt))
-    .all();
+    .orderBy(desc(schema.workOrderEvents.createdAt));
 
-  const quotesList = db
+  const rawQuotes = await db
     .select()
     .from(schema.quotes)
     .where(
@@ -678,10 +665,11 @@ export function getWorkOrderDetail(
         eq(schema.quotes.workshopId, workshopId)
       )
     )
-    .orderBy(desc(schema.quotes.updatedAt))
-    .all()
-    .map((q) => {
-      const items = db
+    .orderBy(desc(schema.quotes.updatedAt));
+
+  const quotesList = await Promise.all(
+    rawQuotes.map(async (q) => {
+      const items = await db
         .select()
         .from(schema.quoteItems)
         .where(
@@ -690,16 +678,16 @@ export function getWorkOrderDetail(
             eq(schema.quoteItems.workshopId, workshopId)
           )
         )
-        .orderBy(asc(schema.quoteItems.sortOrder))
-        .all();
+        .orderBy(asc(schema.quoteItems.sortOrder));
       return {
         ...q,
         status: q.status as QuoteStatus,
         items,
       };
-    });
+    })
+  );
 
-  const links = db
+  const links = await db
     .select({
       id: schema.trackingLinks.id,
       expiresAt: schema.trackingLinks.expiresAt,
@@ -714,8 +702,7 @@ export function getWorkOrderDetail(
         eq(schema.trackingLinks.workshopId, workshopId)
       )
     )
-    .orderBy(desc(schema.trackingLinks.createdAt))
-    .all();
+    .orderBy(desc(schema.trackingLinks.createdAt));
 
   return {
     ...row,
@@ -727,7 +714,7 @@ export function getWorkOrderDetail(
   };
 }
 
-export function updateWorkOrderStatus(
+export async function updateWorkOrderStatus(
   db: AppDatabase,
   workshopId: string,
   workOrderId: string,
@@ -737,7 +724,7 @@ export function updateWorkOrderStatus(
     eventNote?: string;
   }
 ) {
-  const existing = db
+  const [existing] = await db
     .select()
     .from(schema.workOrders)
     .where(
@@ -746,7 +733,7 @@ export function updateWorkOrderStatus(
         eq(schema.workOrders.workshopId, workshopId)
       )
     )
-    .get();
+    .limit(1);
 
   if (!existing) {
     throw new AppError("Orden de trabajo no encontrada.", 404);
@@ -758,8 +745,9 @@ export function updateWorkOrderStatus(
       ? input.publicNote.trim() || null
       : existing.publicNote;
 
-  db.transaction((tx) => {
-    tx.update(schema.workOrders)
+  await db.transaction(async (tx) => {
+    await tx
+      .update(schema.workOrders)
       .set({
         status: input.status,
         publicNote: nextPublicNote,
@@ -770,40 +758,37 @@ export function updateWorkOrderStatus(
           eq(schema.workOrders.id, workOrderId),
           eq(schema.workOrders.workshopId, workshopId)
         )
-      )
-      .run();
+      );
 
     const statusChanged = existing.status !== input.status;
     if (statusChanged || input.eventNote?.trim()) {
-      tx.insert(schema.workOrderEvents)
-        .values({
-          id: generateId(),
-          workshopId,
-          workOrderId,
-          fromStatus: existing.status,
-          toStatus: input.status,
-          actorType: "workshop",
-          eventType: statusChanged ? "status_change" : "note",
-          note:
-            input.eventNote?.trim() ||
-            `Estado actualizado a «${WORK_ORDER_STATUS_META[input.status].label}».`,
-          createdAt: now,
-        })
-        .run();
+      await tx.insert(schema.workOrderEvents).values({
+        id: generateId(),
+        workshopId,
+        workOrderId,
+        fromStatus: existing.status,
+        toStatus: input.status,
+        actorType: "workshop",
+        eventType: statusChanged ? "status_change" : "note",
+        note:
+          input.eventNote?.trim() ||
+          `Estado actualizado a «${WORK_ORDER_STATUS_META[input.status].label}».`,
+        createdAt: now,
+      });
     }
   });
 
   return { id: workOrderId, status: input.status, publicNote: nextPublicNote };
 }
 
-export function setWorkOrderArchived(
+export async function setWorkOrderArchived(
   db: AppDatabase,
   workshopId: string,
   workOrderId: string,
   archived: boolean
 ) {
   const now = Date.now();
-  const result = db
+  const updated = await db
     .update(schema.workOrders)
     .set({
       isArchived: archived ? 1 : 0,
@@ -816,9 +801,9 @@ export function setWorkOrderArchived(
         eq(schema.workOrders.workshopId, workshopId)
       )
     )
-    .run();
+    .returning({ id: schema.workOrders.id });
 
-  if (result.changes === 0) {
+  if (updated.length === 0) {
     throw new AppError("Orden de trabajo no encontrada.", 404);
   }
   return { id: workOrderId, isArchived: archived };
@@ -828,7 +813,7 @@ export function setWorkOrderArchived(
 /* Citas y solicitudes públicas                                               */
 /* -------------------------------------------------------------------------- */
 
-export function createAppointment(
+export async function createAppointment(
   db: AppDatabase,
   workshopId: string,
   input: {
@@ -848,38 +833,40 @@ export function createAppointment(
   const initialStatus: AppointmentStatus =
     input.source === "manual" ? "accepted" : "pending";
 
-  db.transaction((tx) => {
-    const { customerId, vehicleId } = upsertCustomerAndVehicle(tx, workshopId, {
-      customerName: input.customerName,
-      customerPhone: input.customerPhone,
-      customerEmail: input.customerEmail,
-      licensePlate: input.licensePlate,
-      makeModel: input.makeModel,
-      privacyAccepted: input.privacyAccepted,
-    });
+  await db.transaction(async (tx) => {
+    const { customerId, vehicleId } = await upsertCustomerAndVehicle(
+      tx,
+      workshopId,
+      {
+        customerName: input.customerName,
+        customerPhone: input.customerPhone,
+        customerEmail: input.customerEmail,
+        licensePlate: input.licensePlate,
+        makeModel: input.makeModel,
+        privacyAccepted: input.privacyAccepted,
+      }
+    );
 
-    tx.insert(schema.appointments)
-      .values({
-        id: appointmentId,
-        workshopId,
-        customerId,
-        vehicleId,
-        scheduledFor: input.scheduledFor,
-        reason: input.reason.trim(),
-        source: input.source,
-        status: initialStatus,
-        rejectionReason: null,
-        createdAt: now,
-        updatedAt: now,
-      })
-      .run();
+    await tx.insert(schema.appointments).values({
+      id: appointmentId,
+      workshopId,
+      customerId,
+      vehicleId,
+      scheduledFor: input.scheduledFor,
+      reason: input.reason.trim(),
+      source: input.source,
+      status: initialStatus,
+      rejectionReason: null,
+      createdAt: now,
+      updatedAt: now,
+    });
   });
 
   return { appointmentId, status: initialStatus };
 }
 
-export function listAppointments(db: AppDatabase, workshopId: string) {
-  const rows = db
+export async function listAppointments(db: AppDatabase, workshopId: string) {
+  const rows = await db
     .select({
       id: schema.appointments.id,
       scheduledFor: schema.appointments.scheduledFor,
@@ -907,8 +894,7 @@ export function listAppointments(db: AppDatabase, workshopId: string) {
       eq(schema.appointments.vehicleId, schema.vehicles.id)
     )
     .where(eq(schema.appointments.workshopId, workshopId))
-    .orderBy(asc(schema.appointments.scheduledFor))
-    .all();
+    .orderBy(asc(schema.appointments.scheduledFor));
 
   return rows.map((r) => ({
     ...r,
@@ -917,7 +903,7 @@ export function listAppointments(db: AppDatabase, workshopId: string) {
   }));
 }
 
-export function performAppointmentAction(
+export async function performAppointmentAction(
   db: AppDatabase,
   workshopId: string,
   appointmentId: string,
@@ -928,7 +914,7 @@ export function performAppointmentAction(
     | { action: "cancel" }
     | { action: "convert_to_work_order" }
 ) {
-  const appt = db
+  const [appt] = await db
     .select({
       id: schema.appointments.id,
       status: schema.appointments.status,
@@ -957,7 +943,7 @@ export function performAppointmentAction(
         eq(schema.appointments.workshopId, workshopId)
       )
     )
-    .get();
+    .limit(1);
 
   if (!appt) {
     throw new AppError("Cita no encontrada.", 404);
@@ -966,20 +952,21 @@ export function performAppointmentAction(
   const now = Date.now();
 
   if (input.action === "accept") {
-    db.update(schema.appointments)
+    await db
+      .update(schema.appointments)
       .set({ status: "accepted", rejectionReason: null, updatedAt: now })
       .where(
         and(
           eq(schema.appointments.id, appointmentId),
           eq(schema.appointments.workshopId, workshopId)
         )
-      )
-      .run();
+      );
     return { status: "accepted" as AppointmentStatus };
   }
 
   if (input.action === "reject") {
-    db.update(schema.appointments)
+    await db
+      .update(schema.appointments)
       .set({
         status: "rejected",
         rejectionReason: input.reason.trim(),
@@ -990,8 +977,7 @@ export function performAppointmentAction(
           eq(schema.appointments.id, appointmentId),
           eq(schema.appointments.workshopId, workshopId)
         )
-      )
-      .run();
+      );
     return {
       status: "rejected" as AppointmentStatus,
       rejectionReason: input.reason.trim(),
@@ -999,7 +985,8 @@ export function performAppointmentAction(
   }
 
   if (input.action === "reschedule") {
-    db.update(schema.appointments)
+    await db
+      .update(schema.appointments)
       .set({
         scheduledFor: input.scheduledFor,
         status: appt.status === "pending" ? "accepted" : appt.status,
@@ -1010,8 +997,7 @@ export function performAppointmentAction(
           eq(schema.appointments.id, appointmentId),
           eq(schema.appointments.workshopId, workshopId)
         )
-      )
-      .run();
+      );
     return {
       scheduledFor: input.scheduledFor,
       status: (appt.status === "pending"
@@ -1021,20 +1007,20 @@ export function performAppointmentAction(
   }
 
   if (input.action === "cancel") {
-    db.update(schema.appointments)
+    await db
+      .update(schema.appointments)
       .set({ status: "cancelled", updatedAt: now })
       .where(
         and(
           eq(schema.appointments.id, appointmentId),
           eq(schema.appointments.workshopId, workshopId)
         )
-      )
-      .run();
+      );
     return { status: "cancelled" as AppointmentStatus };
   }
 
   // convert_to_work_order
-  const created = createWorkOrder(db, workshopId, {
+  const created = await createWorkOrder(db, workshopId, {
     customerName: appt.customerName,
     customerPhone: appt.customerPhone,
     customerEmail: appt.customerEmail ?? undefined,
@@ -1045,15 +1031,15 @@ export function performAppointmentAction(
     createTrackingLink: true,
   });
 
-  db.update(schema.appointments)
+  await db
+    .update(schema.appointments)
     .set({ status: "completed", updatedAt: now })
     .where(
       and(
         eq(schema.appointments.id, appointmentId),
         eq(schema.appointments.workshopId, workshopId)
       )
-    )
-    .run();
+    );
 
   return {
     status: "completed" as AppointmentStatus,
@@ -1066,7 +1052,7 @@ export function performAppointmentAction(
 /* Presupuestos por partidas (total siempre calculado en servidor)            */
 /* -------------------------------------------------------------------------- */
 
-export function saveQuoteForWorkOrder(
+export async function saveQuoteForWorkOrder(
   db: AppDatabase,
   workshopId: string,
   workOrderId: string,
@@ -1082,7 +1068,7 @@ export function saveQuoteForWorkOrder(
     sendNow?: boolean;
   }
 ) {
-  const workOrder = db
+  const [workOrder] = await db
     .select()
     .from(schema.workOrders)
     .where(
@@ -1091,7 +1077,7 @@ export function saveQuoteForWorkOrder(
         eq(schema.workOrders.workshopId, workshopId)
       )
     )
-    .get();
+    .limit(1);
 
   if (!workOrder) {
     throw new AppError("Orden de trabajo no encontrada.", 404);
@@ -1116,9 +1102,9 @@ export function saveQuoteForWorkOrder(
   const now = Date.now();
   let finalQuoteId = input.quoteId ?? generateId();
 
-  db.transaction((tx) => {
+  await db.transaction(async (tx) => {
     if (input.quoteId) {
-      const existingQuote = tx
+      const [existingQuote] = await tx
         .select()
         .from(schema.quotes)
         .where(
@@ -1128,7 +1114,7 @@ export function saveQuoteForWorkOrder(
             eq(schema.quotes.workshopId, workshopId)
           )
         )
-        .get();
+        .limit(1);
 
       if (!existingQuote) {
         throw new AppError("Presupuesto no encontrado.", 404);
@@ -1140,7 +1126,8 @@ export function saveQuoteForWorkOrder(
         );
       }
 
-      tx.update(schema.quotes)
+      await tx
+        .update(schema.quotes)
         .set({
           title: input.title.trim(),
           notes: input.notes?.trim() || null,
@@ -1154,58 +1141,54 @@ export function saveQuoteForWorkOrder(
             eq(schema.quotes.id, existingQuote.id),
             eq(schema.quotes.workshopId, workshopId)
           )
-        )
-        .run();
+        );
 
-      tx.delete(schema.quoteItems)
+      await tx
+        .delete(schema.quoteItems)
         .where(
           and(
             eq(schema.quoteItems.quoteId, existingQuote.id),
             eq(schema.quoteItems.workshopId, workshopId)
           )
-        )
-        .run();
+        );
 
       finalQuoteId = existingQuote.id;
     } else {
-      tx.insert(schema.quotes)
-        .values({
-          id: finalQuoteId,
-          workshopId,
-          workOrderId,
-          title: input.title.trim(),
-          notes: input.notes?.trim() || null,
-          status: input.sendNow ? "sent" : "draft",
-          totalCents,
-          sentAt: input.sendNow ? now : null,
-          respondedAt: null,
-          respondedByName: null,
-          responseNote: null,
-          createdAt: now,
-          updatedAt: now,
-        })
-        .run();
+      await tx.insert(schema.quotes).values({
+        id: finalQuoteId,
+        workshopId,
+        workOrderId,
+        title: input.title.trim(),
+        notes: input.notes?.trim() || null,
+        status: input.sendNow ? "sent" : "draft",
+        totalCents,
+        sentAt: input.sendNow ? now : null,
+        respondedAt: null,
+        respondedByName: null,
+        responseNote: null,
+        createdAt: now,
+        updatedAt: now,
+      });
     }
 
     for (const item of normalizedItems) {
-      tx.insert(schema.quoteItems)
-        .values({
-          id: generateId(),
-          workshopId,
-          quoteId: finalQuoteId,
-          description: item.description,
-          quantity: item.quantity,
-          unitPriceCents: item.unitPriceCents,
-          lineTotalCents: item.lineTotalCents,
-          sortOrder: item.sortOrder,
-        })
-        .run();
+      await tx.insert(schema.quoteItems).values({
+        id: generateId(),
+        workshopId,
+        quoteId: finalQuoteId,
+        description: item.description,
+        quantity: item.quantity,
+        unitPriceCents: item.unitPriceCents,
+        lineTotalCents: item.lineTotalCents,
+        sortOrder: item.sortOrder,
+      });
     }
 
     if (input.sendNow) {
       // Actualizamos el estado del coche automáticamente a esperando aprobación
       const prevStatus = workOrder.status;
-      tx.update(schema.workOrders)
+      await tx
+        .update(schema.workOrders)
         .set({
           status: "awaiting_quote_approval",
           updatedAt: now,
@@ -1215,35 +1198,36 @@ export function saveQuoteForWorkOrder(
             eq(schema.workOrders.id, workOrderId),
             eq(schema.workOrders.workshopId, workshopId)
           )
-        )
-        .run();
+        );
 
-      tx.insert(schema.workOrderEvents)
-        .values({
-          id: generateId(),
-          workshopId,
-          workOrderId,
-          fromStatus: prevStatus,
-          toStatus: "awaiting_quote_approval",
-          actorType: "workshop",
-          eventType: "quote_sent",
-          note: `Presupuesto «${input.title.trim()}» enviado al cliente.`,
-          createdAt: now,
-        })
-        .run();
+      await tx.insert(schema.workOrderEvents).values({
+        id: generateId(),
+        workshopId,
+        workOrderId,
+        fromStatus: prevStatus,
+        toStatus: "awaiting_quote_approval",
+        actorType: "workshop",
+        eventType: "quote_sent",
+        note: `Presupuesto «${input.title.trim()}» enviado al cliente.`,
+        createdAt: now,
+      });
     }
   });
 
-  return { quoteId: finalQuoteId, totalCents, status: input.sendNow ? "sent" : "draft" };
+  return {
+    quoteId: finalQuoteId,
+    totalCents,
+    status: input.sendNow ? "sent" : "draft",
+  };
 }
 
-export function sendExistingQuote(
+export async function sendExistingQuote(
   db: AppDatabase,
   workshopId: string,
   workOrderId: string,
   quoteId: string
 ) {
-  const quote = db
+  const [quote] = await db
     .select()
     .from(schema.quotes)
     .where(
@@ -1253,7 +1237,7 @@ export function sendExistingQuote(
         eq(schema.quotes.workshopId, workshopId)
       )
     )
-    .get();
+    .limit(1);
 
   if (!quote) {
     throw new AppError("Presupuesto no encontrado.", 404);
@@ -1262,7 +1246,7 @@ export function sendExistingQuote(
     throw new AppError("Este presupuesto ya fue enviado.", 409);
   }
 
-  const workOrder = db
+  const [workOrder] = await db
     .select()
     .from(schema.workOrders)
     .where(
@@ -1271,53 +1255,51 @@ export function sendExistingQuote(
         eq(schema.workOrders.workshopId, workshopId)
       )
     )
-    .get();
+    .limit(1);
 
   if (!workOrder) {
     throw new AppError("Orden no encontrada.", 404);
   }
 
   const now = Date.now();
-  db.transaction((tx) => {
-    tx.update(schema.quotes)
+  await db.transaction(async (tx) => {
+    await tx
+      .update(schema.quotes)
       .set({ status: "sent", sentAt: now, updatedAt: now })
       .where(
         and(
           eq(schema.quotes.id, quoteId),
           eq(schema.quotes.workshopId, workshopId)
         )
-      )
-      .run();
+      );
 
-    tx.update(schema.workOrders)
+    await tx
+      .update(schema.workOrders)
       .set({ status: "awaiting_quote_approval", updatedAt: now })
       .where(
         and(
           eq(schema.workOrders.id, workOrderId),
           eq(schema.workOrders.workshopId, workshopId)
         )
-      )
-      .run();
+      );
 
-    tx.insert(schema.workOrderEvents)
-      .values({
-        id: generateId(),
-        workshopId,
-        workOrderId,
-        fromStatus: workOrder.status,
-        toStatus: "awaiting_quote_approval",
-        actorType: "workshop",
-        eventType: "quote_sent",
-        note: `Presupuesto «${quote.title}» enviado al cliente.`,
-        createdAt: now,
-      })
-      .run();
+    await tx.insert(schema.workOrderEvents).values({
+      id: generateId(),
+      workshopId,
+      workOrderId,
+      fromStatus: workOrder.status,
+      toStatus: "awaiting_quote_approval",
+      actorType: "workshop",
+      eventType: "quote_sent",
+      note: `Presupuesto «${quote.title}» enviado al cliente.`,
+      createdAt: now,
+    });
   });
 
   return { quoteId, status: "sent" as QuoteStatus, sentAt: now };
 }
 
-export function listQuotesForWorkshop(
+export async function listQuotesForWorkshop(
   db: AppDatabase,
   workshopId: string,
   statusFilter?: QuoteStatus
@@ -1327,7 +1309,7 @@ export function listQuotesForWorkshop(
     conditions.push(eq(schema.quotes.status, statusFilter));
   }
 
-  const rows = db
+  const rows = await db
     .select({
       id: schema.quotes.id,
       workOrderId: schema.quotes.workOrderId,
@@ -1360,47 +1342,47 @@ export function listQuotesForWorkshop(
       eq(schema.vehicles.customerId, schema.customers.id)
     )
     .where(and(...conditions))
-    .orderBy(desc(schema.quotes.updatedAt))
-    .all();
+    .orderBy(desc(schema.quotes.updatedAt));
 
-  return rows.map((r) => {
-    const items = db
-      .select({
-        id: schema.quoteItems.id,
-        description: schema.quoteItems.description,
-        quantity: schema.quoteItems.quantity,
-        unitPriceCents: schema.quoteItems.unitPriceCents,
-        lineTotalCents: schema.quoteItems.lineTotalCents,
-      })
-      .from(schema.quoteItems)
-      .where(
-        and(
-          eq(schema.quoteItems.quoteId, r.id),
-          eq(schema.quoteItems.workshopId, workshopId)
+  return Promise.all(
+    rows.map(async (r) => {
+      const items = await db
+        .select({
+          id: schema.quoteItems.id,
+          description: schema.quoteItems.description,
+          quantity: schema.quoteItems.quantity,
+          unitPriceCents: schema.quoteItems.unitPriceCents,
+          lineTotalCents: schema.quoteItems.lineTotalCents,
+        })
+        .from(schema.quoteItems)
+        .where(
+          and(
+            eq(schema.quoteItems.quoteId, r.id),
+            eq(schema.quoteItems.workshopId, workshopId)
+          )
         )
-      )
-      .orderBy(asc(schema.quoteItems.sortOrder))
-      .all();
+        .orderBy(asc(schema.quoteItems.sortOrder));
 
-    return {
-      ...r,
-      status: r.status as QuoteStatus,
-      items,
-    };
-  });
+      return {
+        ...r,
+        status: r.status as QuoteStatus,
+        items,
+      };
+    })
+  );
 }
 
 /* -------------------------------------------------------------------------- */
 /* Enlaces seguros del cliente (30 días por defecto, revocables)              */
 /* -------------------------------------------------------------------------- */
 
-export function createTrackingLink(
+export async function createTrackingLink(
   db: AppDatabase,
   workshopId: string,
   workOrderId: string,
   options?: { ttlDays?: number; revokePrevious?: boolean }
 ) {
-  const workOrder = db
+  const [workOrder] = await db
     .select()
     .from(schema.workOrders)
     .where(
@@ -1409,7 +1391,7 @@ export function createTrackingLink(
         eq(schema.workOrders.workshopId, workshopId)
       )
     )
-    .get();
+    .limit(1);
 
   if (!workOrder) {
     throw new AppError("Orden de trabajo no encontrada.", 404);
@@ -1421,9 +1403,10 @@ export function createTrackingLink(
   const rawToken = generateOpaqueToken(32);
   const linkId = generateId();
 
-  db.transaction((tx) => {
+  await db.transaction(async (tx) => {
     if (options?.revokePrevious) {
-      tx.update(schema.trackingLinks)
+      await tx
+        .update(schema.trackingLinks)
         .set({ revokedAt: now })
         .where(
           and(
@@ -1431,51 +1414,46 @@ export function createTrackingLink(
             eq(schema.trackingLinks.workshopId, workshopId),
             isNull(schema.trackingLinks.revokedAt)
           )
-        )
-        .run();
+        );
     }
 
-    tx.insert(schema.trackingLinks)
-      .values({
-        id: linkId,
-        workshopId,
-        workOrderId,
-        tokenHash: hashToken(rawToken),
-        expiresAt,
-        revokedAt: null,
-        lastAccessedAt: null,
-        createdAt: now,
-      })
-      .run();
+    await tx.insert(schema.trackingLinks).values({
+      id: linkId,
+      workshopId,
+      workOrderId,
+      tokenHash: hashToken(rawToken),
+      expiresAt,
+      revokedAt: null,
+      lastAccessedAt: null,
+      createdAt: now,
+    });
 
-    tx.insert(schema.workOrderEvents)
-      .values({
-        id: generateId(),
-        workshopId,
-        workOrderId,
-        fromStatus: null,
-        toStatus: null,
-        actorType: "workshop",
-        eventType: "link_created",
-        note: options?.revokePrevious
-          ? "Enlace anterior revocado y nuevo enlace seguro generado."
-          : "Nuevo enlace seguro de seguimiento generado.",
-        createdAt: now,
-      })
-      .run();
+    await tx.insert(schema.workOrderEvents).values({
+      id: generateId(),
+      workshopId,
+      workOrderId,
+      fromStatus: null,
+      toStatus: null,
+      actorType: "workshop",
+      eventType: "link_created",
+      note: options?.revokePrevious
+        ? "Enlace anterior revocado y nuevo enlace seguro generado."
+        : "Nuevo enlace seguro de seguimiento generado.",
+      createdAt: now,
+    });
   });
 
   return { id: linkId, rawToken, expiresAt };
 }
 
-export function revokeTrackingLink(
+export async function revokeTrackingLink(
   db: AppDatabase,
   workshopId: string,
   workOrderId: string,
   linkId: string
 ) {
   const now = Date.now();
-  const existing = db
+  const [existing] = await db
     .select()
     .from(schema.trackingLinks)
     .where(
@@ -1485,52 +1463,50 @@ export function revokeTrackingLink(
         eq(schema.trackingLinks.workshopId, workshopId)
       )
     )
-    .get();
+    .limit(1);
 
   if (!existing) {
     throw new AppError("Enlace no encontrado.", 404);
   }
 
-  db.transaction((tx) => {
-    tx.update(schema.trackingLinks)
+  await db.transaction(async (tx) => {
+    await tx
+      .update(schema.trackingLinks)
       .set({ revokedAt: now })
       .where(
         and(
           eq(schema.trackingLinks.id, linkId),
           eq(schema.trackingLinks.workshopId, workshopId)
         )
-      )
-      .run();
+      );
 
-    tx.insert(schema.workOrderEvents)
-      .values({
-        id: generateId(),
-        workshopId,
-        workOrderId,
-        fromStatus: null,
-        toStatus: null,
-        actorType: "workshop",
-        eventType: "link_revoked",
-        note: "Enlace de seguimiento revocado por el taller.",
-        createdAt: now,
-      })
-      .run();
+    await tx.insert(schema.workOrderEvents).values({
+      id: generateId(),
+      workshopId,
+      workOrderId,
+      fromStatus: null,
+      toStatus: null,
+      actorType: "workshop",
+      eventType: "link_revoked",
+      note: "Enlace de seguimiento revocado por el taller.",
+      createdAt: now,
+    });
   });
 
   return { id: linkId, revokedAt: now };
 }
 
-export function resolvePublicTracking(
+export async function resolvePublicTracking(
   db: AppDatabase,
   rawToken: string,
   touchAccess = true
 ) {
   const tokenHash = hashToken(rawToken);
-  const link = db
+  const [link] = await db
     .select()
     .from(schema.trackingLinks)
     .where(eq(schema.trackingLinks.tokenHash, tokenHash))
-    .get();
+    .limit(1);
 
   if (!link) {
     return { state: "not_found" as const };
@@ -1543,13 +1519,13 @@ export function resolvePublicTracking(
   }
 
   if (touchAccess) {
-    db.update(schema.trackingLinks)
+    await db
+      .update(schema.trackingLinks)
       .set({ lastAccessedAt: Date.now() })
-      .where(eq(schema.trackingLinks.id, link.id))
-      .run();
+      .where(eq(schema.trackingLinks.id, link.id));
   }
 
-  const order = db
+  const [order] = await db
     .select({
       id: schema.workOrders.id,
       status: schema.workOrders.status,
@@ -1579,13 +1555,13 @@ export function resolvePublicTracking(
         eq(schema.workOrders.workshopId, link.workshopId)
       )
     )
-    .get();
+    .limit(1);
 
   if (!order) {
     return { state: "not_found" as const };
   }
 
-  const events = db
+  const allEvents = await db
     .select({
       id: schema.workOrderEvents.id,
       fromStatus: schema.workOrderEvents.fromStatus,
@@ -1602,15 +1578,14 @@ export function resolvePublicTracking(
         eq(schema.workOrderEvents.workshopId, link.workshopId)
       )
     )
-    .orderBy(desc(schema.workOrderEvents.createdAt))
-    .all()
-    .filter(
-      (ev) =>
-        ev.eventType !== "link_created" && ev.eventType !== "link_revoked"
-    );
+    .orderBy(desc(schema.workOrderEvents.createdAt));
+
+  const events = allEvents.filter(
+    (ev) => ev.eventType !== "link_created" && ev.eventType !== "link_revoked"
+  );
 
   // Solo mostramos al cliente presupuestos enviados o ya respondidos (nunca borradores internos)
-  const visibleQuotes = db
+  const rawVisibleQuotes = await db
     .select()
     .from(schema.quotes)
     .where(
@@ -1624,10 +1599,11 @@ export function resolvePublicTracking(
         )
       )
     )
-    .orderBy(desc(schema.quotes.updatedAt))
-    .all()
-    .map((q) => {
-      const items = db
+    .orderBy(desc(schema.quotes.updatedAt));
+
+  const visibleQuotes = await Promise.all(
+    rawVisibleQuotes.map(async (q) => {
+      const items = await db
         .select({
           id: schema.quoteItems.id,
           description: schema.quoteItems.description,
@@ -1642,8 +1618,7 @@ export function resolvePublicTracking(
             eq(schema.quoteItems.workshopId, link.workshopId)
           )
         )
-        .orderBy(asc(schema.quoteItems.sortOrder))
-        .all();
+        .orderBy(asc(schema.quoteItems.sortOrder));
       return {
         id: q.id,
         title: q.title,
@@ -1656,7 +1631,8 @@ export function resolvePublicTracking(
         responseNote: q.responseNote,
         items,
       };
-    });
+    })
+  );
 
   return {
     state: "valid" as const,
@@ -1671,7 +1647,7 @@ export function resolvePublicTracking(
   };
 }
 
-export function respondToQuoteByToken(
+export async function respondToQuoteByToken(
   db: AppDatabase,
   rawToken: string,
   quoteId: string,
@@ -1682,11 +1658,11 @@ export function respondToQuoteByToken(
   }
 ) {
   const tokenHash = hashToken(rawToken);
-  const link = db
+  const [link] = await db
     .select()
     .from(schema.trackingLinks)
     .where(eq(schema.trackingLinks.tokenHash, tokenHash))
-    .get();
+    .limit(1);
 
   if (!link) {
     throw new AppError("Enlace no válido.", 404, "LINK_INVALID");
@@ -1702,7 +1678,7 @@ export function respondToQuoteByToken(
     throw new AppError("Este enlace ha caducado.", 410, "LINK_EXPIRED");
   }
 
-  const quote = db
+  const [quote] = await db
     .select()
     .from(schema.quotes)
     .where(
@@ -1712,7 +1688,7 @@ export function respondToQuoteByToken(
         eq(schema.quotes.workshopId, link.workshopId)
       )
     )
-    .get();
+    .limit(1);
 
   if (!quote) {
     throw new AppError("Presupuesto no encontrado.", 404);
@@ -1724,7 +1700,7 @@ export function respondToQuoteByToken(
     );
   }
 
-  const workOrder = db
+  const [workOrder] = await db
     .select()
     .from(schema.workOrders)
     .where(
@@ -1733,7 +1709,7 @@ export function respondToQuoteByToken(
         eq(schema.workOrders.workshopId, link.workshopId)
       )
     )
-    .get();
+    .limit(1);
 
   if (!workOrder) {
     throw new AppError("Orden no encontrada.", 404);
@@ -1743,8 +1719,9 @@ export function respondToQuoteByToken(
   const cleanName = input.respondedByName.trim();
   const cleanNote = input.responseNote?.trim() || null;
 
-  db.transaction((tx) => {
-    tx.update(schema.quotes)
+  await db.transaction(async (tx) => {
+    await tx
+      .update(schema.quotes)
       .set({
         status: input.decision,
         respondedAt: now,
@@ -1757,26 +1734,23 @@ export function respondToQuoteByToken(
           eq(schema.quotes.id, quoteId),
           eq(schema.quotes.workshopId, link.workshopId)
         )
-      )
-      .run();
+      );
 
-    tx.insert(schema.workOrderEvents)
-      .values({
-        id: generateId(),
-        workshopId: link.workshopId,
-        workOrderId: link.workOrderId,
-        fromStatus: workOrder.status,
-        toStatus: workOrder.status,
-        actorType: "customer",
-        eventType:
-          input.decision === "approved" ? "quote_approved" : "quote_rejected",
-        note:
-          input.decision === "approved"
-            ? `Presupuesto aprobado por ${cleanName}.${cleanNote ? ` Nota: ${cleanNote}` : ""}`
-            : `Presupuesto rechazado por ${cleanName}.${cleanNote ? ` Motivo: ${cleanNote}` : ""}`,
-        createdAt: now,
-      })
-      .run();
+    await tx.insert(schema.workOrderEvents).values({
+      id: generateId(),
+      workshopId: link.workshopId,
+      workOrderId: link.workOrderId,
+      fromStatus: workOrder.status,
+      toStatus: workOrder.status,
+      actorType: "customer",
+      eventType:
+        input.decision === "approved" ? "quote_approved" : "quote_rejected",
+      note:
+        input.decision === "approved"
+          ? `Presupuesto aprobado por ${cleanName}.${cleanNote ? ` Nota: ${cleanNote}` : ""}`
+          : `Presupuesto rechazado por ${cleanName}.${cleanNote ? ` Motivo: ${cleanNote}` : ""}`,
+      createdAt: now,
+    });
   });
 
   return {
@@ -1791,13 +1765,13 @@ export function respondToQuoteByToken(
 /* Clientes y borrado/anonimización RGPD                                      */
 /* -------------------------------------------------------------------------- */
 
-export function listCustomers(
+export async function listCustomers(
   db: AppDatabase,
   workshopId: string,
   searchQuery?: string
 ) {
   const q = searchQuery?.trim();
-  const rows = db
+  const rows = await db
     .select()
     .from(schema.customers)
     .where(
@@ -1805,38 +1779,38 @@ export function listCustomers(
         ? and(
             eq(schema.customers.workshopId, workshopId),
             or(
-              like(schema.customers.fullName, `%${q}%`),
-              like(schema.customers.phone, `%${q}%`),
-              like(schema.customers.email, `%${q}%`)
+              ilike(schema.customers.fullName, `%${q}%`),
+              ilike(schema.customers.phone, `%${q}%`),
+              ilike(schema.customers.email, `%${q}%`)
             )
           )
         : eq(schema.customers.workshopId, workshopId)
     )
-    .orderBy(desc(schema.customers.updatedAt))
-    .all();
+    .orderBy(desc(schema.customers.updatedAt));
 
-  return rows.map((c) => {
-    const customerVehicles = db
-      .select({
-        id: schema.vehicles.id,
-        licensePlate: schema.vehicles.licensePlate,
-        makeModel: schema.vehicles.makeModel,
-        year: schema.vehicles.year,
-      })
-      .from(schema.vehicles)
-      .where(
-        and(
-          eq(schema.vehicles.customerId, c.id),
-          eq(schema.vehicles.workshopId, workshopId)
-        )
-      )
-      .all();
+  return Promise.all(
+    rows.map(async (c) => {
+      const customerVehicles = await db
+        .select({
+          id: schema.vehicles.id,
+          licensePlate: schema.vehicles.licensePlate,
+          makeModel: schema.vehicles.makeModel,
+          year: schema.vehicles.year,
+        })
+        .from(schema.vehicles)
+        .where(
+          and(
+            eq(schema.vehicles.customerId, c.id),
+            eq(schema.vehicles.workshopId, workshopId)
+          )
+        );
 
-    return {
-      ...c,
-      vehicles: customerVehicles,
-    };
-  });
+      return {
+        ...c,
+        vehicles: customerVehicles,
+      };
+    })
+  );
 }
 
 /**
@@ -1845,12 +1819,12 @@ export function listCustomers(
  * - Revoca inmediatamente todos los enlaces de seguimiento activos de sus coches.
  * - Registra el evento en sus órdenes para mantener trazabilidad técnica sin datos personales.
  */
-export function anonymizeCustomerData(
+export async function anonymizeCustomerData(
   db: AppDatabase,
   workshopId: string,
   customerId: string
 ) {
-  const customer = db
+  const [customer] = await db
     .select()
     .from(schema.customers)
     .where(
@@ -1859,7 +1833,7 @@ export function anonymizeCustomerData(
         eq(schema.customers.workshopId, workshopId)
       )
     )
-    .get();
+    .limit(1);
 
   if (!customer) {
     throw new AppError("Cliente no encontrado.", 404);
@@ -1871,8 +1845,9 @@ export function anonymizeCustomerData(
   const now = Date.now();
   let revokedLinksCount = 0;
 
-  db.transaction((tx) => {
-    tx.update(schema.customers)
+  await db.transaction(async (tx) => {
+    await tx
+      .update(schema.customers)
       .set({
         fullName: "Cliente eliminado (RGPD)",
         phone: "ELIMINADO",
@@ -1885,10 +1860,9 @@ export function anonymizeCustomerData(
           eq(schema.customers.id, customerId),
           eq(schema.customers.workshopId, workshopId)
         )
-      )
-      .run();
+      );
 
-    const customerVehicles = tx
+    const customerVehicles = await tx
       .select({ id: schema.vehicles.id })
       .from(schema.vehicles)
       .where(
@@ -1896,11 +1870,10 @@ export function anonymizeCustomerData(
           eq(schema.vehicles.customerId, customerId),
           eq(schema.vehicles.workshopId, workshopId)
         )
-      )
-      .all();
+      );
 
     for (const v of customerVehicles) {
-      const orders = tx
+      const orders = await tx
         .select({ id: schema.workOrders.id })
         .from(schema.workOrders)
         .where(
@@ -1908,11 +1881,10 @@ export function anonymizeCustomerData(
             eq(schema.workOrders.vehicleId, v.id),
             eq(schema.workOrders.workshopId, workshopId)
           )
-        )
-        .all();
+        );
 
       for (const order of orders) {
-        const res = tx
+        const revoked = await tx
           .update(schema.trackingLinks)
           .set({ revokedAt: now })
           .where(
@@ -1922,22 +1894,20 @@ export function anonymizeCustomerData(
               isNull(schema.trackingLinks.revokedAt)
             )
           )
-          .run();
-        revokedLinksCount += res.changes;
+          .returning({ id: schema.trackingLinks.id });
+        revokedLinksCount += revoked.length;
 
-        tx.insert(schema.workOrderEvents)
-          .values({
-            id: generateId(),
-            workshopId,
-            workOrderId: order.id,
-            fromStatus: null,
-            toStatus: null,
-            actorType: "workshop",
-            eventType: "rgpd_erasure",
-            note: "Datos personales del cliente anonimizados (RGPD) y enlaces revocados.",
-            createdAt: now,
-          })
-          .run();
+        await tx.insert(schema.workOrderEvents).values({
+          id: generateId(),
+          workshopId,
+          workOrderId: order.id,
+          fromStatus: null,
+          toStatus: null,
+          actorType: "workshop",
+          eventType: "rgpd_erasure",
+          note: "Datos personales del cliente anonimizados (RGPD) y enlaces revocados.",
+          createdAt: now,
+        });
       }
     }
   });

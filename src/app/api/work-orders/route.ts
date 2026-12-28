@@ -21,7 +21,8 @@ export async function GET(req: NextRequest) {
         ? (statusParam as WorkOrderStatus)
         : undefined;
 
-    const items = listWorkOrders(getDb(), session.workshopId, {
+    const db = await getDb();
+    const items = await listWorkOrders(db, session.workshopId, {
       status: validStatus,
       includeArchived,
     });
@@ -38,7 +39,8 @@ export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
     const parsed = quickWorkOrderSchema.parse(body);
-    const created = createWorkOrder(getDb(), session.workshopId, {
+    const db = await getDb();
+    const created = await createWorkOrder(db, session.workshopId, {
       customerName: parsed.customerName,
       customerPhone: parsed.customerPhone,
       customerEmail: parsed.customerEmail || undefined,

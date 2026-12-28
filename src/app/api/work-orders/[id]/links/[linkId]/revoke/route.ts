@@ -13,7 +13,8 @@ export async function POST(
 
   try {
     const { id, linkId } = await context.params;
-    const revoked = revokeTrackingLink(getDb(), session.workshopId, id, linkId);
+    const db = await getDb();
+    const revoked = await revokeTrackingLink(db, session.workshopId, id, linkId);
     return NextResponse.json(revoked);
   } catch (err) {
     return handleApiError(err);

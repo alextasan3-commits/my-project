@@ -27,8 +27,8 @@ export async function POST(
       );
     }
 
-    const db = getDb();
-    const workshop = getPublicWorkshopBySlug(db, slug);
+    const db = await getDb();
+    const workshop = await getPublicWorkshopBySlug(db, slug);
     if (!workshop) {
       return NextResponse.json(
         { error: "Taller no encontrado." },
@@ -44,7 +44,7 @@ export async function POST(
       return NextResponse.json({ ok: true, status: "pending" }, { status: 201 });
     }
 
-    const created = createAppointment(db, workshop.id, {
+    const created = await createAppointment(db, workshop.id, {
       customerName: parsed.customerName,
       customerPhone: parsed.customerPhone,
       customerEmail: parsed.customerEmail || undefined,

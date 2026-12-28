@@ -18,7 +18,8 @@ export async function GET(
 
   try {
     const { id } = await context.params;
-    const detail = getWorkOrderDetail(getDb(), session.workshopId, id);
+    const db = await getDb();
+    const detail = await getWorkOrderDetail(db, session.workshopId, id);
     return NextResponse.json({ workOrder: detail });
   } catch (err) {
     return handleApiError(err);
@@ -36,9 +37,11 @@ export async function PATCH(
     const { id } = await context.params;
     const body = await req.json();
 
+    const db = await getDb();
+
     if (typeof body.isArchived === "boolean") {
-      const updated = setWorkOrderArchived(
-        getDb(),
+      const updated = await setWorkOrderArchived(
+        db,
         session.workshopId,
         id,
         body.isArchived
@@ -47,7 +50,7 @@ export async function PATCH(
     }
 
     const parsed = updateWorkOrderStatusSchema.parse(body);
-    const updated = updateWorkOrderStatus(getDb(), session.workshopId, id, {
+    const updated = await updateWorkOrderStatus(db, session.workshopId, id, {
       status: parsed.status,
       publicNote: parsed.publicNote,
       eventNote: parsed.eventNote,

@@ -7,7 +7,8 @@ export const dynamic = "force-dynamic";
 
 export default async function PresupuestosPage() {
   const session = await requirePageSession();
-  const items = listQuotesForWorkshop(getDb(), session.workshopId);
+  const db = await getDb();
+  const items = await listQuotesForWorkshop(db, session.workshopId);
 
   return <QuotesBoardClient initialItems={items} />;
 }

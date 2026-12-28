@@ -13,7 +13,8 @@ export default async function TrackingPage({
   params: Promise<{ token: string }>;
 }) {
   const { token } = await params;
-  const result = resolvePublicTracking(getDb(), token, true);
+  const db = await getDb();
+  const result = await resolvePublicTracking(db, token, true);
 
   return (
     <div className="min-h-screen bg-[#f6f8fa] px-4 py-6 md:py-10">

@@ -10,7 +10,8 @@ export async function GET() {
   if (session instanceof NextResponse) return session;
 
   try {
-    const items = listAppointments(getDb(), session.workshopId);
+    const db = await getDb();
+    const items = await listAppointments(db, session.workshopId);
     return NextResponse.json({ items });
   } catch (err) {
     return handleApiError(err);
@@ -24,7 +25,8 @@ export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
     const parsed = createAppointmentSchema.parse(body);
-    const created = createAppointment(getDb(), session.workshopId, {
+    const db = await getDb();
+    const created = await createAppointment(db, session.workshopId, {
       customerName: parsed.customerName,
       customerPhone: parsed.customerPhone,
       customerEmail: parsed.customerEmail || undefined,
