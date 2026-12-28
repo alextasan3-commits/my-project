@@ -19,6 +19,7 @@
   "/api/work-orders/[id]/route": "app/api/work-orders/[id]/route.js",
   "/api/work-orders/route": "app/api/work-orders/route.js",
   "/api/workshop/settings/route": "app/api/workshop/settings/route.js",
+  "/api/health/route": "app/api/health/route.js",
   "/login/page": "app/login/page.js",
   "/page": "app/page.js",
   "/registro/page": "app/registro/page.js",
