@@ -11,8 +11,10 @@ export function getClientIp(req: NextRequest): string {
 }
 
 export function getRequestOrigin(req: NextRequest): string {
-  if (process.env.APP_URL) {
-    return process.env.APP_URL.replace(/\/$/, "");
+  const configured =
+    process.env.APP_URL?.trim() || process.env.RENDER_EXTERNAL_URL?.trim();
+  if (configured) {
+    return configured.replace(/\/$/, "");
   }
   const proto = req.headers.get("x-forwarded-proto") ?? "http";
   const host =

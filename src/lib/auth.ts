@@ -18,6 +18,16 @@ export interface AuthSession {
   workshopIsDemo: boolean;
 }
 
+function shouldUseSecureCookies(): boolean {
+  if (process.env.SECURE_COOKIES?.trim().toLowerCase() === "true") return true;
+  if (process.env.SECURE_COOKIES?.trim().toLowerCase() === "false") return false;
+  return Boolean(
+    process.env.NODE_ENV === "production" &&
+      (process.env.APP_URL?.startsWith("https://") ||
+        process.env.RENDER_EXTERNAL_URL?.startsWith("https://"))
+  );
+}
+
 export async function createSessionRecord(
   db: AppDatabase,
   userId: string
@@ -27,39 +37,37 @@ export async function createSessionRecord(
   const now = Date.now();
   const expiresAt = now + SESSION_TTL_MS;
 
-  db.insert(schema.sessions)
-    .values({
-      id: generateId(),
-      userId,
-      tokenHash,
-      expiresAt,
-      createdAt: now,
-    })
-    .run();
+  await db.insert(schema.sessions).values({
+    id: generateId(),
+    userId,
+    tokenHash,
+    expiresAt,
+    createdAt: now,
+  });
 
   return { rawToken, expiresAt };
 }
 
-export function deleteSessionByRawToken(
+export async function deleteSessionByRawToken(
   db: AppDatabase,
   rawToken: string | undefined
-): void {
+): Promise<void> {
   if (!rawToken) return;
   const tokenHash = hashToken(rawToken);
-  db.delete(schema.sessions)
-    .where(eq(schema.sessions.tokenHash, tokenHash))
-    .run();
+  await db
+    .delete(schema.sessions)
+    .where(eq(schema.sessions.tokenHash, tokenHash));
 }
 
-export function resolveSessionByRawToken(
+export async function resolveSessionByRawToken(
   db: AppDatabase,
   rawToken: string | undefined
-): AuthSession | null {
+): Promise<AuthSession | null> {
   if (!rawToken) return null;
   const tokenHash = hashToken(rawToken);
   const now = Date.now();
 
-  const row = db
+  const [row] = await db
     .select({
       sessionId: schema.sessions.id,
       userId: schema.users.id,
@@ -83,7 +91,7 @@ export function resolveSessionByRawToken(
         gt(schema.sessions.expiresAt, now)
       )
     )
-    .get();
+    .limit(1);
 
   if (!row) return null;
 
@@ -97,7 +105,8 @@ export async function getCurrentSession(): Promise<AuthSession | null> {
   const cookieStore = await cookies();
   const rawToken = cookieStore.get(SESSION_COOKIE_NAME)?.value;
   if (!rawToken) return null;
-  return resolveSessionByRawToken(getDb(), rawToken);
+  const db = await getDb();
+  return resolveSessionByRawToken(db, rawToken);
 }
 
 export async function requirePageSession(): Promise<AuthSession> {
@@ -124,19 +133,12 @@ export function attachSessionCookie(
   rawToken: string,
   expiresAt: number
 ): void {
-  // En local/HTTP de pruebas no se activa `secure` para que las cookies funcionen.
-  // En producción HTTPS debe usarse SECURE_COOKIES=true o NODE_ENV=production detrás de HTTPS.
-  const isHttpsProduction =
-    process.env.NODE_ENV === "production" &&
-    (process.env.APP_URL?.startsWith("https://") ||
-      process.env.SECURE_COOKIES === "true");
-
   res.cookies.set(SESSION_COOKIE_NAME, rawToken, {
     httpOnly: true,
     sameSite: "lax",
     path: "/",
     expires: new Date(expiresAt),
-    secure: Boolean(isHttpsProduction),
+    secure: shouldUseSecureCookies(),
   });
 }
 
@@ -146,5 +148,6 @@ export function clearSessionCookie(res: NextResponse): void {
     sameSite: "lax",
     path: "/",
     maxAge: 0,
+    secure: shouldUseSecureCookies(),
   });
 }
