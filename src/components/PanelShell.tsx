@@ -2,12 +2,30 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { Car, CalendarDays, Users, Settings, LogOut } from "lucide-react";
+import {
+  Car,
+  CalendarDays,
+  FileText,
+  Users,
+  Settings,
+  LogOut,
+} from "lucide-react";
 import { BrandLogo } from "./BrandLogo";
 
-const NAV_ITEMS = [
+/**
+ * Navegación EXCLUSIVA del modo taller.
+ * Aquí NO aparecen nunca secciones de cliente (Inicio, Buscar talleres, Mi coche).
+ * Al pulsar «Salir», se cierra la sesión y vuelve la navegación normal de cliente.
+ */
+const WORKSHOP_NAV_ITEMS = [
   { href: "/panel", label: "Coches", icon: Car, exact: true },
   { href: "/panel/citas", label: "Citas", icon: CalendarDays, exact: false },
+  {
+    href: "/panel/presupuestos",
+    label: "Presupuestos",
+    icon: FileText,
+    exact: false,
+  },
   { href: "/panel/clientes", label: "Clientes", icon: Users, exact: false },
   { href: "/panel/ajustes", label: "Ajustes", icon: Settings, exact: false },
 ];
@@ -28,13 +46,13 @@ export function PanelShell({
 
   async function handleLogout() {
     await fetch("/api/auth/logout", { method: "POST" });
-    router.push("/login");
+    router.push("/");
     router.refresh();
   }
 
   return (
     <div className="min-h-screen bg-[#f6f8fa] pb-20 md:pb-8">
-      {/* Cabecera superior */}
+      {/* Cabecera exclusiva de modo taller */}
       <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur">
         <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-3 px-4">
           <div className="flex min-w-0 items-center gap-3">
@@ -46,6 +64,9 @@ export function PanelShell({
               <div className="flex items-center gap-2">
                 <span className="truncate text-sm font-semibold text-slate-900">
                   {workshopName}
+                </span>
+                <span className="hidden shrink-0 rounded-md border border-[#0f4c81]/20 bg-[#0f4c81]/10 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[#0f4c81] sm:inline-flex">
+                  Modo taller
                 </span>
                 {workshopIsDemo && (
                   <span className="shrink-0 rounded-md border border-amber-300 bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-amber-900">
@@ -59,15 +80,16 @@ export function PanelShell({
             </div>
           </div>
 
-          {/* Navegación escritorio */}
+          {/* Navegación escritorio (solo taller) */}
           <nav
             className="hidden items-center gap-1 md:flex"
-            aria-label="Navegación principal"
+            aria-label="Navegación del taller"
           >
-            {NAV_ITEMS.map((item) => {
+            {WORKSHOP_NAV_ITEMS.map((item) => {
               const Icon = item.icon;
               const active = item.exact
-                ? pathname === item.href || pathname.startsWith("/panel/coches/")
+                ? pathname === item.href ||
+                  pathname.startsWith("/panel/coches/")
                 : pathname.startsWith(item.href);
               return (
                 <Link
@@ -94,15 +116,16 @@ export function PanelShell({
             </button>
           </nav>
 
-          {/* Botón salir rápido móvil */}
+          {/* Botón salir rápido móvil (vuelve a modo cliente) */}
           <button
             type="button"
             onClick={handleLogout}
-            className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-slate-200 text-slate-600 md:hidden"
-            aria-label="Cerrar sesión"
-            title="Cerrar sesión"
+            className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 text-xs font-semibold text-slate-700 md:hidden"
+            aria-label="Salir del modo taller"
+            title="Salir del modo taller"
           >
             <LogOut className="h-4 w-4" />
+            <span>Salir</span>
           </button>
         </div>
       </header>
@@ -116,13 +139,13 @@ export function PanelShell({
 
       <main className="mx-auto max-w-6xl px-4 py-5 md:py-7">{children}</main>
 
-      {/* Navegación inferior móvil (pulgar) */}
+      {/* Barra inferior móvil EXCLUSIVA del taller (5 apartados) */}
       <nav
         className="fixed inset-x-0 bottom-0 z-30 border-t border-slate-200 bg-white md:hidden"
-        aria-label="Navegación móvil"
+        aria-label="Navegación móvil del taller"
       >
-        <div className="mx-auto grid max-w-lg grid-cols-4">
-          {NAV_ITEMS.map((item) => {
+        <div className="mx-auto grid max-w-lg grid-cols-5">
+          {WORKSHOP_NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const active = item.exact
               ? pathname === item.href || pathname.startsWith("/panel/coches/")
@@ -131,14 +154,14 @@ export function PanelShell({
               <Link
                 key={item.href}
                 href={item.href}
-                className={`flex min-h-[60px] flex-col items-center justify-center gap-1 text-[11px] font-semibold transition ${
+                className={`flex min-h-[62px] flex-col items-center justify-center gap-1 px-0.5 text-[10px] font-semibold transition ${
                   active ? "text-[#0f4c81]" : "text-slate-500"
                 }`}
               >
                 <Icon
                   className={`h-5 w-5 ${active ? "stroke-[2.5]" : "stroke-[2]"}`}
                 />
-                <span>{item.label}</span>
+                <span className="truncate">{item.label}</span>
               </Link>
             );
           })}

@@ -1317,6 +1317,79 @@ export function sendExistingQuote(
   return { quoteId, status: "sent" as QuoteStatus, sentAt: now };
 }
 
+export function listQuotesForWorkshop(
+  db: AppDatabase,
+  workshopId: string,
+  statusFilter?: QuoteStatus
+) {
+  const conditions = [eq(schema.quotes.workshopId, workshopId)];
+  if (statusFilter) {
+    conditions.push(eq(schema.quotes.status, statusFilter));
+  }
+
+  const rows = db
+    .select({
+      id: schema.quotes.id,
+      workOrderId: schema.quotes.workOrderId,
+      title: schema.quotes.title,
+      notes: schema.quotes.notes,
+      status: schema.quotes.status,
+      totalCents: schema.quotes.totalCents,
+      sentAt: schema.quotes.sentAt,
+      respondedAt: schema.quotes.respondedAt,
+      respondedByName: schema.quotes.respondedByName,
+      responseNote: schema.quotes.responseNote,
+      createdAt: schema.quotes.createdAt,
+      updatedAt: schema.quotes.updatedAt,
+      licensePlate: schema.vehicles.licensePlate,
+      makeModel: schema.vehicles.makeModel,
+      customerName: schema.customers.fullName,
+      customerPhone: schema.customers.phone,
+    })
+    .from(schema.quotes)
+    .innerJoin(
+      schema.workOrders,
+      eq(schema.quotes.workOrderId, schema.workOrders.id)
+    )
+    .innerJoin(
+      schema.vehicles,
+      eq(schema.workOrders.vehicleId, schema.vehicles.id)
+    )
+    .innerJoin(
+      schema.customers,
+      eq(schema.vehicles.customerId, schema.customers.id)
+    )
+    .where(and(...conditions))
+    .orderBy(desc(schema.quotes.updatedAt))
+    .all();
+
+  return rows.map((r) => {
+    const items = db
+      .select({
+        id: schema.quoteItems.id,
+        description: schema.quoteItems.description,
+        quantity: schema.quoteItems.quantity,
+        unitPriceCents: schema.quoteItems.unitPriceCents,
+        lineTotalCents: schema.quoteItems.lineTotalCents,
+      })
+      .from(schema.quoteItems)
+      .where(
+        and(
+          eq(schema.quoteItems.quoteId, r.id),
+          eq(schema.quoteItems.workshopId, workshopId)
+        )
+      )
+      .orderBy(asc(schema.quoteItems.sortOrder))
+      .all();
+
+    return {
+      ...r,
+      status: r.status as QuoteStatus,
+      items,
+    };
+  });
+}
+
 /* -------------------------------------------------------------------------- */
 /* Enlaces seguros del cliente (30 días por defecto, revocables)              */
 /* -------------------------------------------------------------------------- */
