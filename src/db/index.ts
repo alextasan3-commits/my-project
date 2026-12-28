@@ -8,7 +8,7 @@ import * as schema from "./schema";
  * Conexión SQLite local para la Fase 1 (desarrollo y pruebas).
  *
  * IMPORTANTE ANTES DE USAR CON TALLERES REALES:
- * SQLite local NO es adecuado para despliegues serverless o sin disco persistente.
+ * SQLite local NO sirve para despliegues serverless ni sin disco persistente.
  * Para producción con talleres reales, sustituye este adaptador por
  * `drizzle-orm/node-postgres` apuntando a un PostgreSQL gestionado
  * (manteniendo la misma lógica de negocio y el filtro `workshop_id`).
@@ -175,7 +175,107 @@ export function initializeSchema(sqlite: Database.Database): void {
       created_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL,
       FOREIGN KEY (workshop_id) REFERENCES workshops(id) ON DELETE CASCADE,
-      FOREIGN KEY (work_order_id) REFERENCES workOrders_placeholder_fix(id) ON DELETE CASCADE
+      FOREIGN KEY (work_order_id) REFERENCES work_orders(id) ON DELETE CASCADE
     );
+    CREATE INDEX IF NOT EXISTS quotes_workshop_idx ON quotes (workshop_id);
+    CREATE INDEX IF NOT EXISTS quotes_work_order_idx ON quotes (work_order_id);
+
+    CREATE TABLE IF NOT EXISTS quote_items (
+      id TEXT PRIMARY KEY NOT NULL,
+      workshop_id TEXT NOT NULL,
+      quote_id TEXT NOT NULL,
+      description TEXT NOT NULL,
+      quantity INTEGER NOT NULL DEFAULT 1,
+      unit_price_cents INTEGER NOT NULL DEFAULT 0,
+      line_total_cents INTEGER NOT NULL DEFAULT 0,
+      sort_order INTEGER NOT NULL DEFAULT 0,
+      FOREIGN KEY (workshop_id) REFERENCES workshops(id) ON DELETE CASCADE,
+      FOREIGN KEY (quote_id) REFERENCES quotes(id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS quote_items_quote_idx ON quote_items (quote_id);
+    CREATE INDEX IF NOT EXISTS quote_items_workshop_idx ON quote_items (workshop_id);
+
+    CREATE TABLE IF NOT EXISTS tracking_links (
+      id TEXT PRIMARY KEY NOT NULL,
+      workshop_id TEXT NOT NULL,
+      work_order_id TEXT NOT NULL,
+      token_hash TEXT NOT NULL,
+      expires_at INTEGER NOT NULL,
+      revoked_at INTEGER,
+      last_accessed_at INTEGER,
+      created_at INTEGER NOT NULL,
+      FOREIGN KEY (workshop_id) REFERENCES workshops(id) ON DELETE CASCADE,
+      FOREIGN KEY (work_order_id) REFERENCES work_orders(id) ON DELETE CASCADE
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS tracking_links_token_hash_idx ON tracking_links (token_hash);
+    CREATE INDEX IF NOT EXISTS tracking_links_order_idx ON tracking_links (work_order_id);
+    CREATE INDEX IF NOT EXISTS tracking_links_workshop_idx ON tracking_links (workshop_id);
   `);
 }
+
+export function createDatabaseClient(customPath?: string): {
+  db: AppDatabase;
+  sqlite: Database.Database;
+  dbPath: string;
+} {
+  const dbPath = resolveDatabasePath(customPath);
+  if (dbPath !== ":memory:") {
+    fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+  }
+  const sqlite = new Database(dbPath);
+  initializeSchema(sqlite);
+  const db = drizzle(sqlite, { schema });
+  return { db, sqlite, dbPath };
+}
+
+export function initializeDatabase(customPath?: string): {
+  db: AppDatabase;
+  sqlite: Database.Database;
+  dbPath: string;
+} {
+  const targetPath = resolveDatabasePath(customPath);
+  if (
+    globalForDb.__kavanioDb &&
+    globalForDb.__kavanioSqlite &&
+    globalForDb.__kavanioDbPath === targetPath
+  ) {
+    return {
+      db: globalForDb.__kavanioDb,
+      sqlite: globalForDb.__kavanioSqlite,
+      dbPath: targetPath,
+    };
+  }
+
+  if (globalForDb.__kavanioSqlite) {
+    try {
+      globalForDb.__kavanioSqlite.close();
+    } catch {
+      // ignore close errors
+    }
+  }
+
+  const created = createDatabaseClient(targetPath);
+  globalForDb.__kavanioSqlite = created.sqlite;
+  globalForDb.__kavanioDb = created.db;
+  globalForDb.__kavanioDbPath = created.dbPath;
+  return created;
+}
+
+export function getDb(): AppDatabase {
+  return initializeDatabase().db;
+}
+
+export function closeDatabase(): void {
+  if (globalForDb.__kavanioSqlite) {
+    try {
+      globalForDb.__kavanioSqlite.close();
+    } catch {
+      // ignore
+    }
+    globalForDb.__kavanioSqlite = undefined;
+    globalForDb.__kavanioDb = undefined;
+    globalForDb.__kavanioDbPath = undefined;
+  }
+}
+
+export { schema };
