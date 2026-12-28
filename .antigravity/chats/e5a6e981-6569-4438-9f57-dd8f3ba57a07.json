@@ -52,6 +52,18 @@
       "created_at": "2026-12-28T22:22:11.349Z",
       "sender": "macOS",
       "is_cancelled": false
+    },
+    {
+      "id": "f61a8bc0-7c52-430a-8afd-4766e9c8e3c1",
+      "role": "user",
+      "content": "Aprobado el plan de la Fase 1, con estas decisiones:\n\n1. Tecnología: vamos con Next.js + TypeScript + Tailwind + SQLite local con Drizzle ORM. Sin cuentas externas ni pagos en esta fase. Deja el código preparado para migrar a PostgreSQL gestionado antes de usarlo con talleres reales, y avísame claramente cuando ese paso sea necesario. No des por hecho que SQLite local sirve para producción con talleres reales.\n\n2. Alcance: sí, 11 tablas y 8 pantallas. No añadas tablas ni pantallas fuera del plan sin preguntarme antes.\n\n3. Enlaces de cliente: caducidad por defecto de 30 días, revocables antes por el taller.\n\n4. Datos DEMO: sí, incluye el script opcional separado seed:demo, claramente etiquetado como DEMO y nunca mezclado con datos reales. El sistema debe poder arrancar completamente vacío.\n\nCondiciones antes de dar la Fase 1 por terminada:\n- Ejecuta las pruebas previstas, incluido el aislamiento entre dos talleres A y B.\n- Comprueba enlace válido, caducado y revocado.\n- Comprueba aprobar y rechazar presupuesto desde el enlace del cliente, con fecha y hora registradas.\n- Dime cómo puedo abrir y probar la aplicación desde el móvil, paso a paso y en español sencillo.\n- Al terminar, entrégame un resumen claro: qué está hecho y probado, qué está simulado, qué falta y qué riesgos quedan.\n- Si necesitas una cuenta externa, una clave, conectar GitHub o pagar algo, párate y pregúntame antes.\n\nPrograma solo la Fase 1 aprobada.",
+      "status": "pending",
+      "model": "gemini-helium-high",
+      "client_type": "gemini-bridge",
+      "parent_message_id": null,
+      "created_at": "2026-12-28T22:22:52.504Z",
+      "sender": "ios",
+      "is_cancelled": false
     }
   ]
 }
